@@ -15,9 +15,6 @@
             [beat-link-trigger.players :as players]
             [beat-link-trigger.playlist-writer :as playlist-writer]
             [beat-link-trigger.prefs :as prefs]
-            [beat-link-trigger.show :as show]
-            [beat-link-trigger.show-phrases :as show-phrases]
-            [beat-link-trigger.show-util :as su :refer [in-show-ns]]
             [beat-link-trigger.simulator :as sim]
             [beat-link-trigger.socket-picker :as socket-picker]
             [beat-link-trigger.triggers :as triggers]
@@ -229,31 +226,6 @@
   [color]
   ((requiring-resolve 'beat-link-trigger.overlay/set-wave-emphasis-color) color))
 
-(defn register-cue-builder
-  "Registers a function that can be selected to customize cues when they
-  are being added from a show's cue library. Must be passed the show,
-  a non-empty name by which the function can be chosen, and the
-  function itself.
-
-  The cue bilder will be called with the show, the context (track or
-  phrase trigger) in which the cue is being placed, the runtime-info
-  for that context, and the raw cue as it came out of the library. It
-  should return an appropriately modified version of the cue, or `nil`
-  to cancel the placement of the library cue."
-  [show builder-name builder]
-  (when (str/blank? builder-name)
-    (throw (Exception. "builder-name cannot be empty")))
-  (su/swap-show! show assoc-in [:cue-builders (str/trim builder-name)] builder))
-
-(defn unregister-cue-builder
-  "Removes the function, if any, registered in the show as a cue builder
-  under the specified name. This function is probably unnecessary,
-  because editing the Global Setup Expression, where cue builders are
-  registers, starts out with a clean slate each time."
-  [show builder-name]
-  (when-not (str/blank? builder-name)
-    (su/swap-show! show update :cue-builders dissoc (str/trim builder-name))))
-
 (defn replace-artist-line
   "Allows customization of what is displayed in the artist line of the
   player status window. Must be supplied a function that takes two
@@ -261,17 +233,3 @@
   string to be displayed."
   [f]
   (reset! @(requiring-resolve 'beat-link-trigger.players/artist-label-fn) f))
-
-(defn no-phrase-running?
-  "Returns true if there is not currently a phrase trigger running. Can
-  be used as an Enabled Expression for a trigger outside of a show
-  that wants to run only for tracks that have no phrase triggers."
-  []
-  (empty? (show-phrases/all-phrase-triggers-playing (su/get-open-shows))))
-
-(defn no-track-blocking?
-  "Returns true if the track playing on the specified player does not
-  match any show track that is configured to block phrase triggers
-  from running."
-  [device-number]
-  (show-phrases/track-unblocked? (long device-number)))

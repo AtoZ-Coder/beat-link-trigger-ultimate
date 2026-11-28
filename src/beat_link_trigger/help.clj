@@ -25,39 +25,7 @@
   (route/resources "/guide/" {:root       "user_guide"
                               :mime-types {"blt"    "application/x-beat-link-triggers-configuration"
                                            "bltx"   "application/x-beat-link-trigger-export"
-                                           "blts"   "application/x-beat-link-trigger-show"
                                            "maxpat" "application/x-maxmsp-patch-file"}})
-  ;; Routes for show reports.
-  (route/resources "/resources/" {:root "reports"})
-  (compojure/GET "/show/reports/expressions" [show]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/expressions-report) show))
-  (compojure/GET "/show/edit-show-expression" [show kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/edit-show-expression) show kind))
-  (compojure/GET "/show/edit-track-expression" [show track kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/edit-track-expression) show track kind))
-  (compojure/GET "/show/simulate-track-expression" [show track kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/simulate-track-expression) show track kind))
-  (compojure/GET "/show/edit-track-cue-expression" [show track cue kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/edit-track-cue-expression)
-                  show track cue kind))
-  (compojure/GET "/show/simulate-track-cue-expression" [show track cue kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/simulate-track-cue-expression)
-                  show track cue kind))
-  (compojure/GET "/show/edit-phrase-expression" [show phrase kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/edit-phrase-expression) show phrase kind))
-  (compojure/GET "/show/simulate-phrase-expression" [show phrase kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/simulate-phrase-expression) show phrase kind))
-  (compojure/GET "/show/edit-phrase-cue-expression" [show phrase cue kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/edit-phrase-cue-expression)
-                  show phrase cue kind))
-  (compojure/GET "/show/simulate-phrase-cue-expression" [show phrase cue kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/simulate-phrase-cue-expression)
-                  show phrase cue kind))
-  (compojure/GET "/show/edit-trigger-expression" [uuid kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/edit-trigger-expression) uuid kind))
-  (compojure/GET "/show/simulate-trigger-expression" [uuid kind]
-                 ((requiring-resolve 'beat-link-trigger.expression-report/simulate-trigger-expression) uuid kind))
-
   ;; We give up!
   (route/not-found "<p>Page not found.</p>"))
 

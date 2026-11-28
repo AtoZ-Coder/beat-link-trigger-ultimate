@@ -2,10 +2,15 @@
   "Implements the main window, displaying a list of triggers that send
   events in response to changes in CDJ states."
   (:require [beat-link-trigger.carabiner :as carabiner]
+            [beat-link-trigger.connection :as connection]
             [beat-link-trigger.editors :as editors]
             [beat-link-trigger.expressions :as expressions]
             [beat-link-trigger.help :as help]
+            [beat-link-trigger.lanes :as lanes]
+            [beat-link-trigger.logs :as logs]
+            [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.menus :as menus]
+            [beat-link-trigger.mtc-window :as mtc-window]
             [beat-link-trigger.nrepl :as nrepl]
             [beat-link-trigger.players :as players]
             [beat-link-trigger.playlist-writer :as writer]
@@ -13,9 +18,9 @@
             [beat-link-trigger.track-loader :as track-loader]
             [beat-link-trigger.settings :as settings]
             [beat-link-trigger.simulator :as sim]
-            [beat-link-trigger.show :as show]
-            [beat-link-trigger.show-util :as show-util]
+            [beat-link-trigger.sim-data :as sim-data]
             [beat-link-trigger.prefs :as prefs]
+            [beat-link-trigger.problems :as problems]
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [beat-carabiner.core :as beat-carabiner]
@@ -155,8 +160,9 @@
         (binding [*ns* (the-ns (expressions/expressions-namespace))]
           [(custom-fn status data) nil])
         (catch Throwable t
-          (timbre/error t (str "Problem running " (editors/triggers-editor-title kind trigger false) ":\n"
-                               (get-in data [:expressions kind])))
+          (problems/record! (str "Problem running " (editors/triggers-editor-title kind trigger false) ":\n"
+                                 (get-in data [:expressions kind]))
+                            t)
           (when alert?
             (seesaw/alert (str "<html>Problem running trigger " (name kind) " expression.<br><br>" t)
                           :title "Exception in Trigger Expression" :type :error))
@@ -238,177 +244,14 @@
   (for [i (range -1 5)]
     (PlayerChoice. i)))
 
-(defn get-chosen-output
-  "Return the MIDI output to which messages should be sent for a given
-  trigger, opening it if this is the first time we are using it, or
-  reusing it if we already opened it. Returns `nil` if the output can
-  not currently be found (it was disconnected, or present in a loaded
-  file but not on this system). When available, `data` contains the
-  map retrieved from the trigger `user-data` atom so it does not need
-  to be reloaded."
+(defn osc-target-valid?
+  "Returns truthy if the trigger's OSC target and address are usable.
+  `data` is the map from the trigger `user-data` atom."
   ([trigger]
-   (get-chosen-output trigger @(seesaw/user-data trigger)))
+   (osc-target-valid? trigger @(seesaw/user-data trigger)))
   ([_ data]
-   (when-let [^MidiChoice selection (get-in data [:value :outputs])]
-     (let [device-name (.full_name selection)]
-       (or (get @util/opened-outputs device-name)
-           (try
-             (let [new-output (midi/midi-out (str "^" (java.util.regex.Pattern/quote device-name) "$"))]
-               (swap! util/opened-outputs assoc device-name new-output)
-               new-output)
-             (catch IllegalArgumentException e  ; The chosen output is not currently available
-               (timbre/debug e "Trigger using nonexisting MIDI output" device-name))
-             (catch Exception e  ; Some other problem opening the device
-               (timbre/error e "Problem opening device" device-name "(treating as unavailable)"))))))))
-
-(defn no-output-chosen
-  "Returns truthy if the MIDI output menu for a trigger is empty, which
-  will probably only happen if there are no MIDI outputs available on
-  the host system, but we still want to allow non-MIDI expressions to
-  operate."
-  ([trigger]
-   (no-output-chosen trigger @(seesaw/user-data trigger)))
-  ([_ data]
-   (not (get-in data [:value :outputs]))))
-
-(def ^:private clock-message
-  "A MIDI timing clock message that can be sent by any trigger that is
-  sending clock pulses."
-  (javax.sound.midi.ShortMessage. javax.sound.midi.ShortMessage/TIMING_CLOCK))
-
-(def ^:private start-message
-  "A MIDI clock start message that can be sent by any trigger that is
-  sending clock pulses."
-  (javax.sound.midi.ShortMessage. javax.sound.midi.ShortMessage/START))
-
-(def ^:private stop-message
-  "A MIDI clock stop message that can be sent by any trigger that is
-  sending clock pulses."
-  (javax.sound.midi.ShortMessage. javax.sound.midi.ShortMessage/STOP))
-
-(def ^:private continue-message
-  "A MIDI clock continue message that can be sent by any trigger that
-  is sending clock pulses."
-  (javax.sound.midi.ShortMessage. javax.sound.midi.ShortMessage/CONTINUE))
-
-(defn- clock-sender
-  "The loop which sends MIDI clock messages to synchronize a MIDI device
-  with the tempo received from beat-link, as long as the trigger is
-  enabled and our `running` atom holds a `true` value."
-  [trigger ^Metronome metro running]
-  (try
-    (timbre/info "Midi clock thread starting for Trigger"
-                 (:index (seesaw/value trigger)))
-    (let [last-beat-sent (atom nil)]
-      (loop []
-        (let [trigger-data  @(seesaw/user-data trigger)
-              output        (get-chosen-output trigger trigger-data)
-              snapshot      (.getSnapshot metro)
-              beat          (.getBeat snapshot)
-              next-beat-due (.getTimeOfBeat snapshot (inc beat))
-              sleep-ms      (- next-beat-due (System/currentTimeMillis))]
-          (when (and (some? output) (not= beat @last-beat-sent))
-            ;; Send a clock pulse if we are on a new beat as long as our MIDI output is present.
-            (midi/midi-send-msg (:receiver output) clock-message -1)
-            (reset! last-beat-sent beat))
-
-          (if (> sleep-ms 5)  ; Long enough to actually try sleeping until we are closer to due.
-            (try
-              (Thread/sleep (- sleep-ms 5))
-              (catch InterruptedException _))
-            (loop [target-time (+ (System/nanoTime)
-                                  (.toNanos java.util.concurrent.TimeUnit/MILLISECONDS sleep-ms))]
-              (when (and (not (Thread/interrupted))
-                         (< (System/nanoTime) target-time))
-                (recur target-time))))  ; Busy-waiting, woo hoo, hope you didn't need this core!
-
-          (when (and @running (= "Clock" (:message (:value trigger-data))) (enabled? trigger trigger-data))
-            (recur)))))  ;; We are still running, enabled, and set to send clock messages, so continue the loop.
-    (catch Throwable t
-      (timbre/error t "Problem running MIDI clock loop, exiting, for Trigger"
-                    (:index (seesaw/value trigger)))))
-  (timbre/info "Midi Clock thread ending for Trigger"
-               (:index (seesaw/value trigger))))
-
-(defn- clock-tempo
-  "Calculate how many MIDI clock messages per minute there should be
-  based on the latest status update seen by the trigger, as found
-  cached in the user data (MIDI sends 24 clock pulses per quarter
-  note, so we multiply the trigger tempo by 24.) If the Expression
-  Global `:use-fixed-sync-bpm` has a value, we pretend the playing
-  track has that BPM and calculate the effective tempo based on the
-  player pitch."
-  [trigger-data]
-  (let [bpm-override (:use-fixed-sync-bpm #_:clj-kondo/ignore expression-globals)
-        base-tempo   (if-let [^CdjStatus cached-status (:status trigger-data)]
-                       (if (= 65535 (.getBpm cached-status))
-                         (or bpm-override 120.0) ; Default to 120 bpm if the player has not loaded a track.
-                         (if bpm-override
-                           (* (org.deepsymmetry.beatlink.Util/pitchToMultiplier (.getPitch cached-status)) bpm-override)
-                           (.getEffectiveTempo cached-status)))
-                       (or bpm-override 120.0))]  ; Default to 120 bpm if we lost status information momentarily.
-    (* base-tempo 24.0)))
-
-(defonce ^{:doc "How much the tempo must change (in beats per minute) before we adjust the MIDI clock rate."}
-  midi-clock-sensitivity
-  (atom 0.01))
-
-(defn- clock-running?
-  "Checks whether the supplied trigger data contains an active MIDI
-  clock sender thread. If so, returns a truthy value after alerting
-  the thread if a tempo change has occurred so that it can react
-  immediately. The actual value returned when the clock thread is
-  running will be a tuple of the thread, its metronome, and its
-  running flag, to make it easy to shut down when necessary."
-  [trigger-data]
-  (let [[^Thread clock-thread ^Metronome metro :as all] (:clock trigger-data)]
-    (when (and clock-thread (.isAlive clock-thread))
-      (let [tempo (clock-tempo trigger-data)]
-        (when (> (Math/abs (- tempo (.getTempo metro))) @midi-clock-sensitivity)
-          (.setTempo metro tempo)      ; Tempo has changed, update metronome, and...
-          (.interrupt clock-thread)))  ; wake up the thread so it can adjust immediately.
-      all)))
-
-(defn- start-clock
-  "Checks for, and creates if necessary, a thread that sends MIDI clock
-  pulses based on the effective BPM of the watched player. If the
-  thread is already running, but the tempo has changed from what it is
-  sending, interrupts the thread so it can immediately react to the
-  new tempo."
-  [trigger]
-  (try
-    (swap! (seesaw/user-data trigger)
-           (fn [trigger-data]
-             (if (clock-running? trigger-data)
-               trigger-data  ; Clock is already running, and we have alerted it to tempo changes, so leave it as-is.
-               (let [running      (atom true)  ; We need to create a new thread and its metronome and shutdown flag.
-                     metro        (Metronome.)
-                     clock-thread (Thread. #(clock-sender trigger metro running) "MIDI clock sender")]
-                 (.setTempo metro (clock-tempo trigger-data))
-                 (.setDaemon clock-thread true)
-                 (.setPriority clock-thread (dec Thread/MAX_PRIORITY))
-                 (.start clock-thread)
-                 (assoc trigger-data :clock [clock-thread metro running])))))
-    (catch Throwable t
-      (timbre/error t "Problem trying to start or update MIDI clock thread."))))
-
-
-(defn- stop-clock
-  "Checks for, and stops and cleans up if necessary, any clock
-  synchronization thread that might be running on the trigger. To
-  optimize the common case when we don't need to do anything,
-  `trigger-data` contains the already-loaded trigger user data."
-  [trigger trigger-data]
-  (when (clock-running? trigger-data)  ; Skip entirely if we have nothing to do.
-    (try
-      (swap! (seesaw/user-data trigger)
-             (fn [trigger-data]
-               (when-let [[^Thread clock-thread _ running] (clock-running? trigger-data)]
-                 (reset! running false)
-                 (.interrupt clock-thread))
-               (dissoc trigger-data :clock)))
-      (catch Throwable t
-        (timbre/error t "Problem trying to stop MIDI clock thread.")))))
+   (let [{:keys [osc-target osc-address]} (:value data)]
+     (and (osc-out/parse-target osc-target) (osc-out/valid-address? osc-address)))))
 
 (defn- report-activation
   "Send a message indicating the player a trigger is watching has
@@ -422,15 +265,10 @@
    (report-activation trigger status data true))
   ([trigger status data real?]
    (try
-     (let [{:keys [note channel message send start start-stop]} (:value data)]
-       (timbre/debug "Reporting activation:" message note "on channel" channel)
-       (when-let [output (get-chosen-output trigger data)]
-         (case message
-           "Note"  (midi/midi-note-on output note 127 (dec channel))
-           "CC"    (midi/midi-control output note 127 (dec channel))
-           "Clock" (when (and send real?)
-                     (midi/midi-send-msg (:receiver output) (if (= "Start" start) start-message continue-message) -1))
-           nil))
+     (let [{:keys [message osc-target osc-address start-stop]} (:value data)]
+       (timbre/debug "Reporting activation:" message osc-target osc-address)
+       (when (= "OSC" message)
+         (osc-out/send! osc-target osc-address (int 1)))
        (when (and real? (= message "Link") (carabiner/sync-triggers?) start-stop)
          (beat-carabiner/start-transport))
        (run-trigger-function trigger :activation status (not real?)))
@@ -449,14 +287,10 @@
    (report-deactivation trigger status data true))
   ([trigger status data real?]
    (try
-     (let [{:keys [note channel message stop start-stop]} (:value data)]
-       (timbre/debug "Reporting deactivation:" message note "on channel" channel)
-       (when-let [output (get-chosen-output trigger data)]
-         (case message
-           "Note"  (midi/midi-note-off output note (dec channel))
-           "CC"    (midi/midi-control output note 0 (dec channel))
-           "Clock" (when (and stop real?) (midi/midi-send-msg (:receiver output) stop-message -1))
-           nil))
+     (let [{:keys [message osc-target osc-address start-stop]} (:value data)]
+       (timbre/debug "Reporting deactivation:" message osc-target osc-address)
+       (when (= "OSC" message)
+         (osc-out/send! osc-target osc-address (int 0)))
        (when (and real? (= message "Link") (carabiner/sync-triggers?))
          (beat-carabiner/unlock-tempo)
          (when start-stop (beat-carabiner/stop-transport)))
@@ -466,8 +300,7 @@
 
 (defn- update-player-state
   "If the Playing state of a device being watched by a trigger has
-  changed, send appropriate messages, start/update or stop its
-  associated clock synchronization thread, and record the new state.
+  changed, send appropriate messages and record the new state.
   Finally, run the Tracked Update Expression, if there is one, and we
   actually received a status update."
   [trigger playing on-air ^CdjStatus status]
@@ -490,10 +323,7 @@
           (when (carabiner/sync-triggers?)
             (if (beat-carabiner/valid-tempo? tempo)
               (beat-carabiner/lock-tempo tempo)
-              (beat-carabiner/unlock-tempo))))))
-    (if (and (= "Clock" (:message (:value updated))) (enabled? trigger updated))
-      (start-clock trigger)
-      (stop-clock trigger updated)))
+              (beat-carabiner/unlock-tempo)))))))
   (when (some? status)
     (run-trigger-function trigger :tracked status false))
   (seesaw/repaint! (seesaw/select trigger [:#state])))
@@ -600,28 +430,29 @@
     (catch Exception e
       (timbre/error e "Problem showing Trigger Player status."))))
 
-(defn- show-midi-status
-  "Set the visibility of the Enabled checkbox and the text and color
-  of its label based on whether the currently-selected MIDI output can
-  be found. This function must be called on the Swing Event Update
+(defn- show-output-status
+  "Set the visibility of the Enabled menu and the text and color of
+  its label based on whether an OSC trigger has a usable target and
+  address. This function must be called on the Swing Event Update
   thread since it interacts with UI objects."
   [trigger]
   (try
     (let [enabled-label (seesaw/select trigger [:#enabled-label])
           enabled       (seesaw/select trigger [:#enabled])
           state         (seesaw/select trigger [:#state])
-          output        (get-chosen-output trigger)]
-      (if (or output (no-output-chosen trigger))
+          data          @(seesaw/user-data trigger)
+          osc?          (= "OSC" (get-in data [:value :message]))]
+      (if (or (not osc?) (osc-target-valid? trigger data))
         (do (seesaw/config! enabled-label :foreground (UIManager/getColor "windowText"))
             (seesaw/value! enabled-label "Enabled:")
             (seesaw/config! enabled :visible? true)
             (seesaw/config! state :visible? true))
         (do (seesaw/config! enabled-label :foreground "red")
-            (seesaw/value! enabled-label "Not found.")
+            (seesaw/value! enabled-label "Set OSC host:port and /address.")
             (seesaw/config! enabled :visible? false)
             (seesaw/config! state :visible? false))))
     (catch Exception e
-      (timbre/error e "Problem showing Trigger MIDI status."))))
+      (timbre/error e "Problem showing Trigger output status."))))
 
 (defn get-triggers
   "Returns the list of triggers that currently exist. If `show` is
@@ -700,10 +531,9 @@
         (binding [*ns* (the-ns (expressions/expressions-namespace))]
           [(custom-fn nil nil) nil])
         (catch Throwable t
-          (timbre/error t "Problem running global " kind " expression,"
-                        (get-in data [:expressions kind]))
-          (seesaw/alert (str "<html>Problem running global " (name kind) " expression.<br><br>" t)
-                        :title "Exception in Custom Expression" :type :error)
+          (problems/record! (str "Problem running global " (name kind) " expression:\n"
+                                 (get-in data [:expressions kind]))
+                            t)
           [nil t])))))
 
 (defn- paint-state
@@ -811,15 +641,23 @@
   []
   {:creating true :playing false :tripped false :locals (atom {})})
 
+(defn translate-legacy-message
+  "Triggers saved before MIDI output was removed may use the Note, CC
+  or Clock message types. Those become OSC triggers with the default
+  target, so they keep working once an OSC target is set."
+  [m]
+  (if (#{"Note" "CC" "Clock"} (:message m))
+    (assoc m :message "OSC")
+    m))
+
 (defn- load-trigger-from-map
   "Repopulate the content of a trigger row from a map as obtained from
   the preferences, a save file, or an export file."
   ([trigger m]
    (load-trigger-from-map trigger m (seesaw/select trigger [:#gear])))
   ([trigger m gear]
-   (let [show (when-let [file (:show-file @(seesaw/user-data trigger))] (get (show-util/get-open-shows) file))]
-     (reset! (seesaw/user-data trigger) (merge (initial-trigger-user-data)
-                                               (when show {:show-file (:file show)})))
+   (do
+     (reset! (seesaw/user-data trigger) (initial-trigger-user-data))
      (when-let [exprs (:expressions m)]
        (swap! (seesaw/user-data trigger) assoc :expressions exprs)
        (doseq [[kind expr] (editors/sort-setup-to-front exprs)]
@@ -828,15 +666,14 @@
              (swap! (seesaw/user-data trigger) assoc-in [:expression-fns kind]
                     (expressions/build-user-expression
                      expr (:bindings editor-info)
-                     (merge {:description  (editors/triggers-editor-title kind trigger false)
-                             :fn-sym       (editors/triggers-editor-symbol kind trigger false)
-                             :raw-for-show show}
+                     (merge {:description (editors/triggers-editor-title kind trigger false)
+                             :fn-sym      (editors/triggers-editor-symbol kind trigger false)}
                             (select-keys editor-info [:nil-status? :no-locals?]))))
              (catch Exception e
                (swap! (seesaw/user-data trigger) assoc :expression-load-error true)
                (timbre/error e (str "Problem parsing " (:title editor-info)
                                     " when loading Triggers. Expression:\n" expr "\n"))))))))
-   (seesaw/value! trigger m)
+   (seesaw/value! trigger (translate-legacy-message m))
    (swap! (seesaw/user-data trigger) dissoc :creating)
    (let [[_ exception] (run-trigger-function trigger :setup nil false)]
      (when exception
@@ -887,8 +724,7 @@
   ([m index]
    (create-trigger-row m index nil))
   ([m index show]
-   (let [outputs (util/get-midi-outputs)
-         gear    (seesaw/button :id :gear :icon (seesaw/icon (prefs/gear-icon false)))
+   (let [gear    (seesaw/button :id :gear :icon (seesaw/icon (prefs/gear-icon false)))
          panel   (mig/mig-panel
                   :id :panel
                   :items [[(seesaw/label :id :from-show :text "Triggers from no Show." :visible? false :halign :center)
@@ -904,38 +740,21 @@
 
                           [(seesaw/label :id :status :text "Checking...")  "gap unrelated, span, wrap"]
 
-                          ["MIDI Output:" "span 2, alignx trailing"]
-                          [(seesaw/combobox :id :outputs
-                                            :model (concat outputs
-                                                           ;; Preserve existing selection even if now missing.
-                                                           (when (and (some? m) (not ((set outputs) (:outputs m))))
-                                                             [(:outputs m)])
-                                                           ;; Offer escape hatch if no MIDI devices available.
-                                                           (when (and (:outputs m) (empty? outputs))
-                                                             [nil]))
+                          ["Message:" "span 2, alignx trailing"]
+                          [(seesaw/combobox :id :message :model ["OSC" "Link" "Custom"]
                                             :listen [:item-state-changed cache-value])]
 
-                          ["Message:" "gap unrelated"]
-                          [(seesaw/combobox :id :message :model ["Note" "CC" "Clock" "Link" "Custom"]
-                                            :listen [:item-state-changed cache-value])]
-
-                          [(seesaw/spinner :id :note :model (seesaw/spinner-model 127 :from 1 :to 127)
-                                           :listen [:state-changed cache-value]) "hidemode 3"]
-                          [(seesaw/checkbox :id :send :selected? true :visible? false
-                                            :listen [:state-changed cache-value]) "hidemode 3"]
+                          [(seesaw/text :id :osc-target :columns 14 :text "127.0.0.1:7000"
+                                        :tip "Where to send OSC, as host:port"
+                                        :paint (partial util/paint-placeholder "host:port")) "hidemode 3"]
+                          [(seesaw/text :id :osc-address :columns 14
+                                        :text (str "/blt/trigger/" index)
+                                        :tip "OSC address. Sends 1 when the trigger activates, 0 when it deactivates."
+                                        :paint (partial util/paint-placeholder "/address")) "hidemode 3"]
                           [(seesaw/checkbox :id :bar :text "Align bars" :selected? true :visible? false
                                             :listen [:state-changed cache-value]) "hidemode 3"]
                           [(seesaw/checkbox :id :start-stop :text "Start/Stop" :selected? false :visible? false
                                             :listen [:state-changed cache-value]) "hidemode 3"]
-
-                          [(seesaw/label :id :channel-label :text "Channel:") "gap unrelated, hidemode 3"]
-                          [(seesaw/combobox :id :start :model ["Start" "Continue"] :visible? false
-                                            :listen [:item-state-changed cache-value]) "hidemode 3"]
-
-                          [(seesaw/spinner :id :channel :model (seesaw/spinner-model 1 :from 1 :to 16)
-                                           :listen [:state-changed cache-value]) "hidemode 3"]
-                          [(seesaw/checkbox :id :stop :text "Stop" :selected? true :visible? false
-                                            :listen [:item-state-changed cache-value]) "hidemode 3"]
 
                           [(seesaw/label :id :enabled-label :text "Enabled:") "gap unrelated"]
                           [(seesaw/combobox :id :enabled :model ["Never" "On-Air" "Custom" "Always"]
@@ -960,15 +779,6 @@
                                                             (util/inspect-failed t))))
                                        :name "Inspect Expression Locals"
                                        :tip "Examine any values set as Trigger locals by its Expressions.")
-         report-actions (fn []
-                          [(seesaw/action
-                            :handler (fn [_]
-                                       (when (help/help-server)
-                                         (clojure.java.browse/browse-url
-                                          (show-util/expression-report-link
-                                           (:show-file @(seesaw/user-data panel))
-                                           ((requiring-resolve 'beat-link-trigger.editors/triggers-report-tag) panel)))))
-                            :name "View Expressions in Report")])
          editor-actions (fn []
                           (for [[kind spec] editors/trigger-editors]
                             (let [update-fn (fn []
@@ -985,24 +795,24 @@
                           [(seesaw/action :name "Activation"
                                           :enabled? (simulate-enabled? panel :activation)
                                           :handler (fn [_] (binding [util/*simulating* (util/data-for-simulation)]
-                                                             (report-activation panel (show-util/random-cdj-status)
+                                                             (report-activation panel (sim-data/random-cdj-status)
                                                                                 @(seesaw/user-data panel) false))))
                            (seesaw/action :name "Beat"
                                           :enabled? (not (missing-expression? panel :beat))
                                           :handler (fn [_] (binding [util/*simulating* (util/data-for-simulation)]
                                                              (run-trigger-function panel :beat
-                                                                                   (show-util/random-beat) true))))
+                                                                                   (sim-data/random-beat) true))))
                            (seesaw/action :name "Tracked Update"
                                           :enabled? (not (missing-expression? panel :tracked))
                                           :handler (fn [_] (binding [util/*simulating* (util/data-for-simulation)]
                                                              (run-trigger-function
-                                                              panel :tracked (show-util/random-cdj-status) true))))
+                                                              panel :tracked (sim-data/random-cdj-status) true))))
                            (seesaw/action :name "Deactivation"
                                           :enabled? (simulate-enabled? panel :deactivation)
                                           :handler (fn [_] (binding [util/*simulating* (util/data-for-simulation)]
-                                                             (report-deactivation panel (show-util/random-cdj-status)
+                                                             (report-deactivation panel (sim-data/random-cdj-status)
                                                                                   @(seesaw/user-data panel) false))))])
-         popup-fn       (fn [_] (concat (report-actions) (editor-actions)
+         popup-fn       (fn [_] (concat (editor-actions)
                                         [(seesaw/separator) (seesaw/menu :text "Simulate" :items (sim-actions))
                                          inspect-action (seesaw/separator) import-action export-action]
                                         (when (or (:show-file @(seesaw/user-data panel))
@@ -1041,28 +851,23 @@
                                           (seesaw/invoke-later ; Make sure menu value cache update has happened.
                                             (swap! (seesaw/user-data panel) dissoc :status) ; Clear cached status.
                                             (show-device-status panel))))
-     (seesaw/listen (seesaw/select panel [:#outputs])
-                    :item-state-changed (fn [_] ; Update output status when selection changes.
-                                          ;; We need to do this later to ensure the other item-state-changed
-                                          ;; handler has had a chance to update the trigger data first.
-                                          (seesaw/invoke-later (show-midi-status panel))))
-
-     ;; Tie the enabled state of the start/continue menu to the send checkbox
-     (let [{:keys [send start]} (seesaw/group-by-id panel)]
-       (bind/bind (bind/selection send)
-                  (bind/property start :enabled?)))
+     ;; Cache and check the OSC fields as they are typed, since the trigger cannot be found
+     ;; from a DocumentEvent.
+     (doseq [field [(seesaw/select panel [:#osc-target]) (seesaw/select panel [:#osc-address])]]
+       (seesaw/listen field :document (fn [_]
+                                        (cache-value field)
+                                        (show-output-status panel))))
 
      ;; Open an editor window if Custom is chosen for a message type and the activation expression is empty,
      ;; and open the Carabiner Connection window if Link is chosen and there is no current connection.
-     ;; Also swap channel and note values for start/stop options when Clock is chosen, and for bar alignment
-     ;; and Link start/stop checkboxes when Link is chosen.
+     ;; Also show the OSC fields when OSC is chosen, and the bar alignment and Link start/stop
+     ;; checkboxes when Link is chosen.
      (let [message-menu (seesaw/select panel [:#message])]
        (seesaw/listen
         message-menu
         :action-performed (fn [_]
-                            (let [choice                                (seesaw/selection message-menu)
-                                  {:keys [note send channel-label start
-                                          channel stop bar start-stop]} (seesaw/group-by-id panel)]
+                            (let [choice                                     (seesaw/selection message-menu)
+                                  {:keys [osc-target osc-address bar start-stop]} (seesaw/group-by-id panel)]
                               (when (and (= "Custom" choice)
                                          (not (:creating @(seesaw/user-data panel)))
                                          (empty? (get-in @(seesaw/user-data panel) [:expressions :activation])))
@@ -1071,12 +876,12 @@
                                          (not (beat-carabiner/active?)))
                                 (carabiner/show-window @trigger-frame))
                               (cond
-                                (= "Clock" choice) (do (seesaw/hide! [note channel-label channel bar start-stop])
-                                                       (seesaw/show! [send start stop]))
-                                (= "Link" choice)  (do (seesaw/hide! [note channel-label channel send start stop])
-                                                       (seesaw/show! [bar start-stop]))
-                                :else              (do (seesaw/show! [note channel-label channel])
-                                                       (seesaw/hide! [send start stop bar start-stop])))))))
+                                (= "OSC" choice)  (do (seesaw/show! [osc-target osc-address])
+                                                      (seesaw/hide! [bar start-stop]))
+                                (= "Link" choice) (do (seesaw/hide! [osc-target osc-address])
+                                                      (seesaw/show! [bar start-stop]))
+                                :else             (seesaw/hide! [osc-target osc-address bar start-stop]))
+                              (seesaw/invoke-later (show-output-status panel))))))
 
      ;; If this trigger belongs to a show, record that fact.
      (when show (swap! (seesaw/user-data panel) assoc :show-file (:file show)))
@@ -1085,7 +890,7 @@
        (load-trigger-from-map panel m gear))
      (swap! (seesaw/user-data panel) dissoc :creating)
      (show-device-status panel)
-     (show-midi-status panel)
+     (show-output-status panel)
      (cache-value gear) ; Cache the initial values of the choice sections
      panel)))
 
@@ -1101,39 +906,6 @@
                              (adjust-triggers))
                   :name "New Trigger"
                   :key "menu T")))
-
-(defn create-trigger-for-show
-  "Creates a new trigger that belongs to the show that was opened from
-  the specified file. If `m` is supplied, it is a map containing the
-  contents with which the trigger should be recreated. If the show's
-  user data reports that it has a custom hue, the trigger is marked to
-  use that hue as well."
-  ([show]
-   (create-trigger-for-show show {}))
-  ([show m]
-   (let [triggers        (get-triggers)
-         triggers-before (take-while #(not= (:file show) (:show-file @(seesaw/user-data %))) triggers)
-         show-triggers   (get-triggers show)
-         trigger-index   (+ (count triggers-before) (count show-triggers) 1)
-         new-trigger     (create-trigger-row m trigger-index show)
-         triggers-after  (drop (dec trigger-index) triggers)]
-     (when-let [show-hue (:show-hue (show/user-data show))]
-       (swap! (seesaw/user-data new-trigger) assoc :show-hue show-hue))
-     (seesaw/config! (seesaw/select @trigger-frame [:#triggers])
-                     :items (concat triggers-before show-triggers [new-trigger] triggers-after))
-     (adjust-triggers))))
-
-(defn recolor-show-triggers
-  "Called when a Global Setup expression has been run for a show. If the
-  show hue has changed, we need to re-color all its triggers."
-  [show dark?]
-  (let [show-hue (:show-hue (show/user-data show))
-        changed? (atom false)]
-    (doseq [trigger (get-triggers show)]
-      (when (not= (:show-hue (seesaw/user-data trigger)) show-hue)
-        (swap! (seesaw/user-data trigger) assoc :show-hue show-hue)
-        (reset! changed? true)))
-    (when @changed? (adjust-triggers dark?))))
 
 (defonce ^{:private true
            :doc "The menu action which opens the Carabiner configuration window."}
@@ -1291,35 +1063,6 @@
                   :name "Load from File"
                   :key "menu L")))
 
-(defn- midi-environment-changed
-  "Called when CoreMidi4J reports a change to the MIDI environment, so we can update the menu of
-  available MIDI outputs."
-  []
-  (seesaw/invoke-later  ; Need to move to the AWT event thread, since we interact with GUI objects
-   (try
-     (let [new-outputs (util/get-midi-outputs)
-           output-set  (set (map (fn [^MidiChoice choice] (.full_name choice)) new-outputs))]
-       ;; Remove any opened outputs that are no longer available in the MIDI environment
-       (swap! util/opened-outputs  #(apply dissoc % (clojure.set/difference (set (keys %)) output-set)))
-
-       (doseq [trigger (get-triggers)] ; Update the output menus in all trigger rows
-         (let [output-menu   (seesaw/select trigger [:#outputs])
-               old-selection (seesaw/selection output-menu)]
-           (seesaw/config! output-menu :model (concat new-outputs
-                                                      ;; Keep the old selection even if it is now missing.
-                                                      (when-not (output-set old-selection) [old-selection])
-                                                      ;; Allow deselection of a vanished output device
-                                                      ;; if there are now no devices available, so
-                                                      ;; tracks using custom expressions can still work.
-                                                      (when (and (some? old-selection) (empty? new-outputs)) [nil])))
-
-           ;; Keep our original selection chosen, even if it is now missing.
-           (seesaw/selection! output-menu old-selection))
-         (show-midi-status trigger))
-       (show/midi-environment-changed new-outputs output-set))
-     (catch Exception e
-       (timbre/error e "Problem responding to change in MIDI environment.")))))
-
 (defn- rebuild-all-device-status
   "Updates all player status descriptions to reflect the devices
   currently found on the network. Called when the set of available
@@ -1330,8 +1073,9 @@
   number, based on whether we now see any players unable to handle
   that."
   []
-  (doseq [trigger (get-triggers)]
-    (show-device-status trigger))
+  (seesaw/invoke-later
+   (doseq [trigger (get-triggers)]
+     (show-device-status trigger)))
   (try
     (when-not (real-player?)
       (.setPassive metadata-finder (and (> (.getDeviceNumber virtual-cdj) 4)
@@ -1339,28 +1083,42 @@
     (catch Throwable t
       (timbre/error t "Problem setting metadata passive mode"))))
 
+(def ^:private update-status-label!
+  "Coalesces status label redraws, so a burst of status packets from
+  several players produces at most one pending redraw per trigger
+  instead of one per packet."
+  (lanes/coalescing-updater (fn [f] (seesaw/invoke-later (f)))))
+
 (defonce ^{:private true
            :doc "Responds to player status packets and updates the
-  state of any triggers watching them."}
+  state of any triggers watching them. Each trigger is handled on its
+  own, so a problem with one cannot stop the others from seeing the
+  packet."}
   status-listener
   (reify DeviceUpdateListener
     (received [_this status]
-      (try
-        (doseq [trigger (get-triggers)]
-          (let [selection (get-in @(seesaw/user-data trigger) [:value :players])]
-            (when (and (instance? CdjStatus status) (matching-player-number? status trigger selection))
-              (let [^CdjStatus status status]
-                (when-not (neg? (:number selection))
-                  (run-custom-enabled status trigger)) ; This was already done if Any Player is the selection
-                (update-player-state trigger (.isPlaying status) (.isOnAir status) status)
-                (seesaw/invoke-later
-                 (let [status-label (seesaw/select trigger [:#status])
-                       track-description (:track-description @(:locals @(seesaw/user-data trigger)))
-                       metadata-summary (:metadata-summary @(:locals @(seesaw/user-data trigger)))]
-                   (seesaw/config! status-label :foreground (:valid-status-color @theme-colors))
-                   (seesaw/value! status-label (build-status-label status track-description metadata-summary))))))))
-        (catch Exception e
-          (timbre/error e "Problem responding to Player status packet."))))))
+      (when (instance? CdjStatus status)
+        (let [^CdjStatus status status]
+          (doseq [trigger (get-triggers)]
+            (try
+              (let [selection (get-in @(seesaw/user-data trigger) [:value :players])]
+                (when (matching-player-number? status trigger selection)
+                  (when-not (neg? (:number selection))
+                    (run-custom-enabled status trigger)) ; This was already done if Any Player is the selection
+                  (update-player-state trigger (.isPlaying status) (.isOnAir status) status)
+                  (update-status-label!
+                   trigger
+                   (fn []
+                     (try
+                       (let [status-label      (seesaw/select trigger [:#status])
+                             track-description (:track-description @(:locals @(seesaw/user-data trigger)))
+                             metadata-summary  (:metadata-summary @(:locals @(seesaw/user-data trigger)))]
+                         (seesaw/config! status-label :foreground (:valid-status-color @theme-colors))
+                         (seesaw/value! status-label (build-status-label status track-description metadata-summary)))
+                       (catch Throwable t
+                         (timbre/error t "Problem updating trigger status label")))))))
+              (catch Throwable t
+                (timbre/error t "Problem responding to Player status packet for a trigger.")))))))))
 
 (defonce ^{:private true
            :doc     "Responds to beat packets and runs any registered beat
@@ -1369,8 +1127,8 @@
   beat-listener
   (reify BeatListener
     (newBeat [_this beat]
-      (try
-        (doseq [trigger (get-triggers)]
+      (doseq [trigger (get-triggers)]
+        (try
           (let [data      @(seesaw/user-data trigger)
                 value     (:value data)
                 selection (:players value)]
@@ -1382,12 +1140,18 @@
                                       (:master simulator))))
                            (and (neg? (:number selection))  ; For Any Player, make sure beat's from the tracked player.
                                 (= (get-in data [:last-match 1]) (.getDeviceNumber beat)))))
-              (run-trigger-function trigger :beat beat false)
+              ;; Timing-critical alignment happens right here, before any user code runs.
               (when (and (:tripped data) (= "Link" (:message value)) (carabiner/sync-triggers?))
                 (carabiner/beat-at-time (long (/ (.getTimestamp beat) 1000))
-                                        (when (:bar value) (.getBeatWithinBar beat)))))))
-        (catch Exception e
-          (timbre/error e "Problem responding to beat packet."))))))
+                                        (when (:bar value) (.getBeatWithinBar beat))))
+              ;; The user's Beat expression runs on the trigger's own lane, so a slow one
+              ;; cannot delay beat delivery to other triggers.
+              (when (get-in data [:expression-fns :beat])
+                (when-not (lanes/submit! (lanes/lane-for trigger) #(run-trigger-function trigger :beat beat false))
+                  (problems/record! (str "Beat expression of " (editors/triggers-editor-title :beat trigger false)
+                                         " is falling behind, skipped a beat."))))))
+          (catch Throwable t
+            (timbre/error t "Problem responding to beat packet for a trigger.")))))))
 
 (def ^Long offline-cooldown-ms
   "The amount of time to wait for things to stabilize after starting the
@@ -1395,12 +1159,13 @@
   automatically."
   500)
 
+(declare go-offline start-reconnecting)
+
 (defonce ^{:private true
            :doc "Responds to the arrival or departure of DJ Link
   devices by updating our user interface appropriately. If we were
-  online and lost the last device, drop offline and then switch to
-  trying to go back online until the user cancels that, for reliable
-  headless operation."}
+  online and lost the last device, drop offline and reconnect in the
+  background as soon as a device reappears. All windows stay open."}
   device-listener
   (reify DeviceAnnouncementListener
     (deviceFound [_this _announcement]
@@ -1408,15 +1173,9 @@
     (deviceLost [_this _announcement]
       (rebuild-all-device-status)
       (when (and (util/online?) (empty? (.getCurrentDevices device-finder)))
-        ;; We are online but lost the last DJ Link device. Switch back to looking for the network.
-        (future
-          (seesaw/invoke-now  ; Go offline.
-           (.setSelected (online-menu-item) false))
-          (Thread/sleep offline-cooldown-ms)  ; Give things a chance to stabilize.
-          (seesaw/invoke-now  ; Finally, start trying to go back online, unless/until the user decides to give up.
-           (.setSelected (online-menu-item) true)))))))
-
-(declare go-offline)
+        ;; We are online but lost the last DJ Link device. Reconnect in the background.
+        (timbre/warn "Lost the last DJ Link device, will reconnect when one appears.")
+        (start-reconnecting nil)))))
 
 (defonce ^{:private true
            :doc "Used to detect the `VirtualCdj` shutting down
@@ -1426,14 +1185,9 @@
   (reify LifecycleListener
     (started [_this _]) ; Nothing to do.
     (stopped [_this _]
-      (future
-        (go-offline true) ; Indicate this is a special case of going offline even though VirtualCdj is offline already.
-        (seesaw/invoke-now
-         ;; Update the Online menu state, which calls `go-offline` again but that is a no-op this time.
-         (.setSelected (online-menu-item) false))
-        (Thread/sleep offline-cooldown-ms)  ; Give things a chance to stabilize.
-        (seesaw/invoke-now  ; Finally, start trying to go back online, unless/until the user decides to give up.
-         (.setSelected (online-menu-item) true))))))
+      (timbre/warn "VirtualCdj stopped unexpectedly, will reconnect in the background.")
+      ;; This is a special case of going offline even though VirtualCdj is offline already.
+      (start-reconnecting true))))
 
 (defn- translate-enabled-values
   "Convert from the old true/false model of enabled stored in early
@@ -1605,38 +1359,55 @@
   When we are sending status update packets, we are also able to
   actively request metadata of all types from the dbserver instances
   running on the other players, so we can request things like CD-Text
-  based information that Crate Digger can't obtain."
-  []
-  (when (util/online?)
-    (if (.inOpusQuadCompatibilityMode virtual-cdj)
-      (do
-        (seesaw/alert @trigger-frame (str "<html>You requested Beat Link Trigger to use a real player number.<br>"
-                                          "Features which require sending CDJ status packets, like tempo control,<br>"
-                                          "cannot be used with the Opus Quad. This request is being canceled.")
-                       :title "Cannot Pose as CDJ with Opus Quad" :type :error)
-        (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) false))
-      (if (> (.getDeviceNumber virtual-cdj) 4)
-        (let [players (count (util/visible-player-numbers))
-              options (to-array ["Cancel" "Go Offline"])
-              message (str "Beat Link Trigger is using device number " (.getDeviceNumber virtual-cdj)
-                           ".\nTo act like a real player, it needs to use number 1, 2, 3, or 4.\n\n"
-                           (if (< players 4)
-                             (str "Since there are fewer than 4 CDJs on the network, all you need to do is\n"
-                                  "go offline and then back online, and it will be able to use one of the\n"
-                                  "unused device numbers, which will work great.\n\n")
+  based information that Crate Digger can't obtain.
 
-                             (str "Please go offline, turn off one of the four CDJs currently on the network,\n"
-                                  "then go back online, which will let us use that player's device number.\n\n")))
-              choice (seesaw/invoke-now
-                       (javax.swing.JOptionPane/showOptionDialog
-                        nil message "Need to Change Device Number"
-                        javax.swing.JOptionPane/YES_NO_OPTION javax.swing.JOptionPane/ERROR_MESSAGE nil
-                        options (aget options (dec (count options)))))]
-          (if (zero? choice)
-            (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) false) ; Cancel.
-            (.setSelected (online-menu-item) false))) ; Go offline.
-        (do (.setSendingStatus virtual-cdj true)      ; We can do it.
-            (.setPassive metadata-finder false))))))
+  When `interactive?` is false (we are reconnecting in the background,
+  possibly mid-show), problems are recorded instead of shown in modal
+  dialogs, so nothing waits on a click."
+  ([]
+   (actively-send-status true))
+  ([interactive?]
+   (when (util/online?)
+     (cond
+       (and (not interactive?) (.inOpusQuadCompatibilityMode virtual-cdj))
+       (problems/record! "Cannot use a real player number with the Opus Quad, sending no status packets.")
+
+       (and (not interactive?) (> (.getDeviceNumber virtual-cdj) 4))
+       (problems/record! (str "Reconnected as device " (.getDeviceNumber virtual-cdj)
+                              ", which is not a real player number, so we are not sending status packets. "
+                              "Go offline and back online to try for a number from 1 to 4."))
+
+       (.inOpusQuadCompatibilityMode virtual-cdj)
+       (do
+         (seesaw/alert @trigger-frame (str "<html>You requested Beat Link Trigger to use a real player number.<br>"
+                                           "Features which require sending CDJ status packets, like tempo control,<br>"
+                                           "cannot be used with the Opus Quad. This request is being canceled.")
+                        :title "Cannot Pose as CDJ with Opus Quad" :type :error)
+         (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) false))
+
+       :else
+       (if (> (.getDeviceNumber virtual-cdj) 4)
+         (let [players (count (util/visible-player-numbers))
+               options (to-array ["Cancel" "Go Offline"])
+               message (str "Beat Link Trigger is using device number " (.getDeviceNumber virtual-cdj)
+                            ".\nTo act like a real player, it needs to use number 1, 2, 3, or 4.\n\n"
+                            (if (< players 4)
+                              (str "Since there are fewer than 4 CDJs on the network, all you need to do is\n"
+                                   "go offline and then back online, and it will be able to use one of the\n"
+                                   "unused device numbers, which will work great.\n\n")
+
+                              (str "Please go offline, turn off one of the four CDJs currently on the network,\n"
+                                   "then go back online, which will let us use that player's device number.\n\n")))
+               choice (seesaw/invoke-now
+                        (javax.swing.JOptionPane/showOptionDialog
+                         nil message "Need to Change Device Number"
+                         javax.swing.JOptionPane/YES_NO_OPTION javax.swing.JOptionPane/ERROR_MESSAGE nil
+                         options (aget options (dec (count options)))))]
+           (if (zero? choice)
+             (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) false) ; Cancel.
+             (.setSelected (online-menu-item) false))) ; Go offline.
+         (do (.setSendingStatus virtual-cdj true)      ; We can do it.
+             (.setPassive metadata-finder false)))))))
 
 (defn- actively-request-metadata-from-cdj-3000s
   "Even if we are not using a real player number, if the only other
@@ -1647,16 +1418,25 @@
             (not (.isAnyDeviceLimitedToThreeDatabaseClients device-finder)))
     (.setPassive metadata-finder false)))
 
-(declare go-online)
+(declare go-online go-offline-by-user)
 
-(defn expression-report-link
-  "Returns the URL that can be used to open the triggers expression report."
-  ([]
-   (expression-report-link nil))
-  ([anchor]
-   (let [port           (help/help-server)
-         anchor-segment (when anchor (str "#" anchor))]
-     (str "http://127.0.0.1:" port "/show/reports/expressions" anchor-segment))))
+(defonce ^{:private true
+           :doc "Set while our own code changes the Online menu
+  item, so its listener does not treat the change as a user request."}
+  updating-online-menu?
+  (atom false))
+
+(defn- set-online-menu-quietly
+  "Updates the check mark of the Online menu item to match our state
+  without starting or stopping anything."
+  [selected?]
+  (seesaw/invoke-now
+   (when-let [item (online-menu-item)]
+     (reset! updating-online-menu? true)
+     (try
+       (.setSelected item (boolean selected?))
+       (finally
+         (reset! updating-online-menu? false))))))
 
 (defn- online-menu-name
   "Expands the content of the Online? menu option to show the current
@@ -1665,11 +1445,6 @@
   (str "Online?"
        (when (util/online?)
          (str "  [We are Player " (.getDeviceNumber virtual-cdj) "]"))))
-
-(defonce ^{:doc "Controls whether buttons in the expressions report are allowed to
-  affect the Triggers window."}
-  report-actions-enabled?
-  (atom false))
 
 (defn- build-trigger-menubar
   "Creates the menu bar for the trigger window."
@@ -1683,22 +1458,6 @@
                                                              (util/inspect-failed t))))
                                         :name "Inspect Expression Globals"
                                         :tip "Examine any values set as globals by any Trigger Expressions.")
-        new-show-action  (seesaw/action :handler (fn [_] (show/new @trigger-frame))
-                                        :name "New Show"
-                                        :tip "Create an interface for conveniently assigning cues to tracks."
-                                        :key "menu N")
-        open-show-action (seesaw/action :handler (fn [_] (show/open @trigger-frame))
-                                        :name "Open Show"
-                                        :tip "Opens an already-created show interface."
-                                        :key "menu O")
-        ex-report-action (seesaw/action :handler (fn [_]
-                                                   (when (help/help-server)
-                                                     (clojure.java.browse/browse-url (expression-report-link))))
-                                        :name "Expression Report"
-                                        :tip "Open a web page describing all expressions in the show.")
-        actions-item     (seesaw/checkbox-menu-item :text "Enable Report Actions"
-                                                    :tip (str "Allow buttons in reports to affect the triggers: "
-                                                              "use only on secure networks."))
         using-playlists? (:tracks-using-playlists? @trigger-prefs)
         online-item      (seesaw/checkbox-menu-item :text (online-menu-name) :id :online :selected? (util/online?))
         real-item        (seesaw/checkbox-menu-item :text "Use Real Player Number?" :id :send-status
@@ -1713,14 +1472,12 @@
                    (fn [_]
                      (when-let [s (seesaw/selection bg)]
                        (swap! trigger-prefs assoc :tracks-using-playlists? (= (seesaw/id-of s) :track-position)))))
-    (seesaw/listen actions-item :item-state-changed
-                   (fn [^java.awt.event.ItemEvent e]
-                     (reset! report-actions-enabled? (= (.getStateChange e) java.awt.event.ItemEvent/SELECTED))))
     (seesaw/listen online-item :item-state-changed
                    (fn [^java.awt.event.ItemEvent e]
-                     (if (= (.getStateChange e) java.awt.event.ItemEvent/SELECTED)
-                       (go-online)
-                       (go-offline))))
+                     (when-not @updating-online-menu?
+                       (if (= (.getStateChange e) java.awt.event.ItemEvent/SELECTED)
+                         (go-online)
+                         (go-offline-by-user)))))
     (seesaw/listen real-item :item-state-changed
                    (fn [^java.awt.event.ItemEvent e]
                      (swap! trigger-prefs assoc :send-status? (= (.getStateChange e)
@@ -1732,8 +1489,6 @@
                          (.setSendingStatus virtual-cdj false)))))
     (seesaw/menubar :items [(seesaw/menu :text "File"
                                          :items (concat [@save-action @save-as-action @load-action
-                                                         (seesaw/separator) new-show-action open-show-action
-                                                         (seesaw/separator) ex-report-action actions-item
                                                          (seesaw/separator) @playlist-writer-action
                                                          (seesaw/separator) @archive-metadata-action]
                                                         (menus/extra-file-actions quit settings)))
@@ -1751,6 +1506,8 @@
                                                  @open-simulator-item
                                                  @player-status-action
                                                  (seesaw/separator)
+                                                 (seesaw/action :handler (fn [_] (mtc-window/show-window))
+                                                                :name "MIDI Timecode Output")
                                                  @carabiner-action @overlay-server-action @nrepl-action]
                                          :id :network-menu)
                             (ui-scale/build-view-menu)
@@ -1790,6 +1547,53 @@
   (adjust-triggers dark?)
   (update-global-expression-icons preferences))
 
+(defn- update-status-bar
+  "Updates the status bar at the top of the Triggers window to show
+  our connection state and any recent problems."
+  []
+  (seesaw/invoke-later
+   (try
+     (when-let [frame @trigger-frame]
+       (let [conn-label  (seesaw/select frame [:#connection-status])
+             problem-btn (seesaw/select frame [:#problems])
+             conn-state  @connection/state
+             conn-text   (connection/status-text conn-state)
+             {:keys [count recent]} (problems/current)]
+         (when conn-label
+           (seesaw/config! conn-label
+                           :text (or conn-text "")
+                           :foreground (if (= :reconnecting conn-state) Color/ORANGE Color/GRAY)
+                           :tip (when (= :reconnecting conn-state)
+                                  (str "<html>Network interfaces found:<br>"
+                                       (clojure.string/join "<br>" (help/list-network-interfaces))))
+                           :visible? (some? conn-text)))
+         (when problem-btn
+           (seesaw/config! problem-btn
+                           :text (str count " problem" (when (not= 1 count) "s") ", click to open logs")
+                           :tip (:summary (peek recent))
+                           :visible? (pos? count)))))
+     (catch Throwable t
+       (timbre/error t "Problem updating Triggers status bar")))))
+
+(defn- build-status-bar
+  "Creates the status bar shown at the top of the Triggers window."
+  []
+  (let [conn-label  (seesaw/label :id :connection-status :visible? false)
+        problem-btn (seesaw/button :id :problems :visible? false :foreground Color/RED
+                                   :listen [:action (fn [_]
+                                                      (problems/clear!)
+                                                      (try
+                                                        (logs/open-logs-folder)
+                                                        (catch Throwable t
+                                                          (timbre/error t "Problem opening logs folder"))))])]
+    (seesaw/border-panel :west conn-label :east problem-btn :hgap 10
+                         :border (javax.swing.BorderFactory/createEmptyBorder 2 6 2 6))))
+
+(defonce ^{:private true
+           :doc "Updates the status bar when problems are recorded."}
+  status-bar-problem-listener
+  (fn [_] (update-status-bar)))
+
 (defn- create-trigger-window
   "Create and show the trigger window."
   []
@@ -1797,12 +1601,17 @@
     (let [root           (seesaw/frame :title "Beat Link Triggers" :on-close :nothing
                                        :menubar (build-trigger-menubar))
           triggers       (seesaw/vertical-panel :id :triggers)
-          panel          (seesaw/scrollable triggers :user-data trigger-prefs)
+          scroller       (seesaw/scrollable triggers)
+          panel          (seesaw/border-panel :north (build-status-bar) :center scroller
+                                              :user-data trigger-prefs)
           theme-callback (partial ui-theme-changed root)]
       (seesaw/config! root :content panel)
       (reset! trigger-frame root)
       (seesaw/config! triggers :items (recreate-trigger-rows))
       (adjust-triggers)
+      (problems/add-listener! status-bar-problem-listener)
+      (add-watch connection/state ::status-bar (fn [_ _ _ _] (update-status-bar)))
+      (update-status-bar)
       (util/restore-window-position root :triggers nil)
       (seesaw/show! root)
       (check-for-parse-error)
@@ -1811,8 +1620,7 @@
                      :window-closing
                      (fn [_]
                        (save-triggers-to-preferences)
-                       (if (and (show/close-all-shows false)
-                                (delete-all-triggers false))
+                       (if (delete-all-triggers false)
                          (do
                            (prefs/unregister-ui-change-callback theme-callback)
                            (writer/close-window)
@@ -1862,14 +1670,59 @@
   (.start (AnalysisTagFinder/getInstance))
   (reflect-online-state))
 
+(defn- start-beat-finder
+  "Starts listening for beat packets. Returns truthy on success. On
+  failure, stops the `VirtualCdj` so we are cleanly offline. When
+  `interactive?` is false, problems are recorded rather than shown in
+  modal dialogs."
+  [interactive?]
+  (try
+    (.start (BeatFinder/getInstance))
+    true
+    (catch Throwable t
+      (let [in-use? (instance? java.net.BindException t)
+            summary (if in-use?
+                      "Unable to listen for beat packets, socket is in use. Is rekordbox or another DJ Link program running?"
+                      "Problem starting Beat Finder, staying offline.")]
+        (problems/record! summary t)
+        (when interactive?
+          (seesaw/invoke-now
+           (seesaw/alert @trigger-frame (str "<html>" summary (when-not in-use? (str "<br><br>" t)))
+                         :title "Failed to Go Online" :type :error)))
+        (.stop virtual-cdj)
+        false))))
+
+(defn- complete-online-transition
+  "Finishes going online once the `VirtualCdj` is running: starts the
+  finders, runs the Came Online expressions and actions. Returns truthy
+  if we ended up online. When `interactive?` is false (a background
+  reconnect, possibly mid-show), nothing waits on a click."
+  [interactive?]
+  (when (start-beat-finder interactive?)
+    (.setPassive metadata-finder true)  ; Start out conservatively
+    (when (util/online?)
+      (start-other-finders)
+      (.addLifecycleListener virtual-cdj vcdj-lifecycle-listener))  ; React when VirtualCdj shuts down unexpectedly.
+    (if (real-player?)
+      (actively-send-status interactive?)
+      (actively-request-metadata-from-cdj-3000s))
+    (when (util/online?)
+      (run-global-function :online)
+      (seesaw/invoke-now
+       (try
+         (settings/run-online-actions @trigger-frame expression-globals)
+         (catch Throwable t
+           (problems/record! "Problem running the Came Online actions from Settings" t))))
+      (reset! connection/state :online))
+    (util/online?)))
+
 (defn start
   "Create the Triggers window, and register all the notification
   handlers it needs in order to stay up to date with events on the
-  MIDI and DJ Link networks. When we are supposed to go online, try
-  doing so, and run any custom Came Online expressions. If the window
-  already exists, just bring it to the front, to support returning to
-  online operation. Returns truthy if the window was created for the
-  first time."
+  MIDI and DJ Link networks. If we are already online, finish going
+  online and run any custom Came Online expressions. If the window
+  already exists, just bring it to the front. Returns truthy if the
+  window was created for the first time."
   []
   (let [already-created @trigger-frame]
     (if @trigger-frame
@@ -1877,12 +1730,6 @@
         (rebuild-all-device-status)
         (seesaw/show! @trigger-frame))
       (do
-        ;; Request notifications when MIDI devices appear or vanish
-        (CoreMidiDeviceProvider/addNotificationListener
-         (reify uk.co.xfactorylibrarians.coremidi4j.CoreMidiNotification
-           (midiSystemUpdated [_this]
-             (midi-environment-changed))))
-
         ;; Open the trigger window
         (swap! theme-colors assoc :valid-status-color
                (if (prefs/dark-mode?) Color/CYAN Color/BLUE))
@@ -1893,37 +1740,10 @@
         (.addUpdateListener virtual-cdj status-listener)
         (rebuild-all-device-status)  ; In case any came or went while we were setting up the listener
         (.addBeatListener (BeatFinder/getInstance) beat-listener)))  ; Allow triggers to respond to beats
-    (try
-      (.start (BeatFinder/getInstance))
-      (catch java.net.BindException e
-        (timbre/error e "Unable to start Beat Finder, is rekordbox or another instance running? Staying offline.")
-        (seesaw/invoke-now
-         (seesaw/alert @trigger-frame
-                       (str "<html>Unable to listen for beat packets, socket is in use.<br>"
-                            "Is rekordbox or another DJ Link program running?")
-                       :title "Failed to Go Online" :type :error)
-         (.stop virtual-cdj)
-         (.setSelected (online-menu-item) false)))
-      (catch Throwable t
-        (timbre/error t "Problem starting Beat Finder, staying offline.")
-        (seesaw/invoke-now
-         (seesaw/alert @trigger-frame
-                       (str "<html>Unable to listen for beat packets, check the log file for details.<br><br>" t)
-                       :title "Problem Trying to Go Online" :type :error)
-         (.stop virtual-cdj)
-         (.setSelected (online-menu-item) false))))
-    (.setPassive metadata-finder true)  ; Start out conservatively
-    (when (util/online?)
-      (start-other-finders)
-      (.addLifecycleListener virtual-cdj vcdj-lifecycle-listener))  ; React when VirtualCdj shuts down unexpectedly.
-    (if (real-player?)
-      (actively-send-status)
-      (actively-request-metadata-from-cdj-3000s))
-    (when (util/online?)
-      (run-global-function :online)
-      (settings/run-online-actions @trigger-frame expression-globals)
-      (show/run-show-online-expressions))
-
+    (if (util/online?)
+      (when-not (complete-online-transition true)
+        (set-online-menu-quietly false))
+      (start-beat-finder true))
     (not already-created)))  ; Indicate whether this was the first creation of the Triggers window
 
 (defn go-offline
@@ -1934,33 +1754,131 @@
   online state is checked. However, in the special case of reacting to
   the `VirtualCdj` unexpectedly shutting itself down due to network
   problems, we want to be able to run expressions and do proper
-  cleanup."
+  cleanup. Blocks for a moment, so call it off the Swing thread."
   ([]
    (go-offline (util/online?)))
   ([was-online?]
    (.removeLifecycleListener virtual-cdj vcdj-lifecycle-listener)  ; No longer care when it stops.
    (when was-online?  ; Don't do all this if we got here from a failed attempt to go online.
-     (show/run-show-offline-expressions)
      (run-global-function :offline)
-     (.stop (WaveformFinder/getInstance))
-     (.stop (BeatGridFinder/getInstance))
-     (.stop (ArtFinder/getInstance))
-     (.stop metadata-finder)
-     (.stop (BeatFinder/getInstance))
-     (.stop (org.deepsymmetry.beatlink.dbserver.ConnectionManager/getInstance))
-     (.stop virtual-cdj)
+     (doseq [stop! [#(.stop (WaveformFinder/getInstance))
+                    #(.stop (BeatGridFinder/getInstance))
+                    #(.stop (ArtFinder/getInstance))
+                    #(.stop metadata-finder)
+                    #(.stop (BeatFinder/getInstance))
+                    #(.stop (org.deepsymmetry.beatlink.dbserver.ConnectionManager/getInstance))
+                    #(.stop virtual-cdj)]]
+       (try
+         (stop!)
+         (catch Throwable t
+           (timbre/error t "Problem stopping a component while going offline"))))
      (Thread/sleep 200))  ; Wait for straggling update packets
    (reflect-online-state)
    (rebuild-all-device-status)))
 
-(defn go-online
-  "Try to transition to an online state, updating the UI appropriately."
+(defonce ^{:private true
+           :doc "Guards against running two reconnect loops at once."}
+  reconnect-running?
+  (atom false))
+
+(defn- go-online-quietly
+  "Tries to go online without any modal dialogs, because this can
+  happen in the middle of a show. Returns truthy on success."
   []
+  (.setUseStandardPlayerNumber virtual-cdj (real-player?))
+  (if-not (.start virtual-cdj)
+    (do (timbre/warn "Unable to start VirtualCdj, will retry.") false)
+    (do
+      (timbre/info "Went online, using player number" (.getDeviceNumber virtual-cdj)
+                   "and Opus Quad compatibility mode is" (.inOpusQuadCompatibilityMode virtual-cdj))
+      (when-let [interfaces (seq (help/list-conflicting-network-interfaces))]
+        (problems/record! (str "Found multiple network interfaces on the DJ Link network, which can cause "
+                               "duplicate packets: " (clojure.string/join ", " interfaces))))
+      (try
+        (when-let [unreachables (seq (.findUnreachablePlayers virtual-cdj))]
+          (problems/record! (str "Found devices on multiple networks, and DJ Link can only use one. "
+                                 "Unreachable: "
+                                 (clojure.string/join
+                                  ", " (sort (map (fn [^org.deepsymmetry.beatlink.DeviceAnnouncement device]
+                                                    (str (.getDeviceName device) " ("
+                                                         (.getHostAddress (.getAddress device)) ")"))
+                                                  unreachables))))))
+        (catch Exception e
+          (timbre/error e "Problem finding unreachable players, did network change while going online?")))
+      (if (complete-online-transition false)
+        true
+        (do (when (.isRunning virtual-cdj) (.stop virtual-cdj)) false)))))
+
+(defn- devices-present-fn
+  "Returns a function that makes sure the `DeviceFinder` is running and
+  reports whether any DJ Link devices are visible. A failure to start
+  the finder is recorded once, not on every poll."
+  []
+  (let [warned? (atom false)]
+    (fn []
+      (try
+        (when-not (.isRunning device-finder)
+          (.start device-finder))
+        (reset! warned? false)
+        (boolean (seq (.getCurrentDevices device-finder)))
+        (catch Throwable t
+          (when (compare-and-set! warned? false true)
+            (problems/record! (str "Unable to search for DJ Link devices. Is rekordbox or another DJ Link "
+                                   "program running? Still trying.")
+                              t))
+          false)))))
+
+(defn start-reconnecting
+  "Goes back online in the background as soon as a DJ Link device is
+  visible, keeping every window open and showing that players are
+  offline in the Triggers window until then. If `was-online?` is not
+  `nil`, we first go offline cleanly, passing it to `go-offline`. Does
+  nothing if a reconnect loop is already running. Stops if the user
+  unchecks Online."
+  [was-online?]
+  (when (compare-and-set! reconnect-running? false true)
+    (reset! connection/state :reconnecting)
+    (set-online-menu-quietly true)
+    (future
+      (try
+        (when (some? was-online?)
+          (go-offline was-online?))
+        (when (nil? was-online?)
+          (when (util/online?) (go-offline true)))
+        (Thread/sleep offline-cooldown-ms)  ; Give things a chance to stabilize.
+        (seesaw/invoke-now (sim/close-all-simulators))
+        (let [online? (connection/reconnect-loop
+                       {:devices-present? (devices-present-fn)
+                        :try-online!      go-online-quietly
+                        :keep-trying?     #(= :reconnecting @connection/state)
+                        :sleep!           #(Thread/sleep (long %))})]
+          (if online?
+            (do
+              (timbre/info "Back online.")
+              (set-online-menu-quietly true)
+              (reflect-online-state)
+              (rebuild-all-device-status))
+            (timbre/info "Stopped trying to reconnect.")))
+        (catch Throwable t
+          (problems/record! "Problem reconnecting to the DJ Link network" t)
+          (reset! connection/state :offline)
+          (set-online-menu-quietly false))
+        (finally
+          (reset! reconnect-running? false))))))
+
+(defn go-online
+  "Starts going online in the background. The Triggers window stays
+  open and shows that we are waiting for players."
+  []
+  (start-reconnecting nil))
+
+(defn- go-offline-by-user
+  "Called when the user unchecks Online. Stops any reconnect attempt
+  and goes offline off the Swing thread so the UI stays responsive."
+  []
+  (reset! connection/state :offline)
   (future
-    (seesaw/invoke-now
-     (seesaw/hide! @trigger-frame)
-     (sim/close-all-simulators))
-    ((resolve 'beat-link-trigger.core/try-going-online))
-    (when-not (util/online?)
-      (seesaw/invoke-now  ; We failed to go online, so update the menu to reflect that.
-       (.setSelected (online-menu-item) false)))))
+    (try
+      (go-offline)
+      (catch Throwable t
+        (problems/record! "Problem going offline" t)))))
