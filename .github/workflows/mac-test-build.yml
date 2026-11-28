@@ -107,6 +107,28 @@ jobs:
           exit 1
         fi
 
+    - name: Launch the app and check its window opens and stays responsive
+      timeout-minutes: 4
+      run: |
+        smoke-rt/bin/java -cp Input/beat-link-trigger.jar clojure.main -e "
+          (require 'beat-link-trigger.core)
+          (future (beat-link-trigger.core/start {}))
+          (Thread/sleep 25000)
+          (let [p (promise)]
+            (javax.swing.SwingUtilities/invokeLater #(deliver p :ok))
+            (when-not (= :ok (deref p 5000 nil))
+              (println \"LAUNCH-CHECK: interface thread is stuck\") (System/exit 2)))
+          (let [shown (for [w (java.awt.Window/getWindows)
+                            :when (and (instance? java.awt.Frame w) (.isVisible w))]
+                        (.getTitle w))]
+            (println \"LAUNCH-CHECK: visible windows\" (vec shown))
+            (System/exit (if (some #{\"Beat Link Trigger Ultimate\"} shown) 0 3)))" 2>&1 | tee launch.log
+        status=${PIPESTATUS[0]}
+        if grep -h " ERROR " "$TMPDIR"/blt_logs*/blt.log 2>/dev/null; then
+          echo "::warning::The app logged errors while starting, see above"
+        fi
+        exit $status
+
     - name: Build unsigned .pkg with jpackage
       run: |
         jpackage --type pkg --name "$app_name" --input Input --main-jar beat-link-trigger.jar \
