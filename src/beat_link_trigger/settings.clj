@@ -81,7 +81,7 @@
                                   [(seesaw/combobox :id :theme
                                                     :model (sort (keys prefs/ui-themes))
                                                     :selected-item (prefs/ui-names
-                                                                    (:ui-theme defaults :flatlaf-darcula))
+                                                                    (:ui-theme defaults :ultimate))
                                                     :listen [:item-state-changed
                                                              (fn [^ItemEvent e]
                                                                (when (= (.getStateChange e) ItemEvent/SELECTED)

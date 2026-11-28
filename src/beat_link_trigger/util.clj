@@ -300,8 +300,8 @@
   (let [base-color (case [dark? (odd? trigger-index)]
                      [false false] "#ddd"
                      [false true]  "#eee"
-                     [true false]  "#333"
-                     [true true]   "#222")]
+                     [true false]  "#0B0F1C"
+                     [true true]   "#000000")]
     (if show-hue
       (let [luminance (-> base-color color/css color/luminance)
             color     (color/hsla (/ show-hue 360.0) 0.95 luminance)]

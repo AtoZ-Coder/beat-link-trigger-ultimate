@@ -1,7 +1,8 @@
 (ns beat-link-trigger.players
   "Provides the user interface for seeing the status of active
   players."
-  (:require [beat-link-trigger.prefs :as prefs]
+  (:require [beat-link-trigger.palette :as palette]
+            [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.simulator :as simulator]
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
@@ -203,7 +204,7 @@
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setStroke g (java.awt.BasicStroke. 2.0))
     (.setPaint g (if (playing? n)
-                   Color/GREEN Color/DARK_GRAY))
+                   palette/green palette/outline))
     (.draw g outline)
     (.setFont g (util/get-display-font :orbitron Font/PLAIN 12))
     (let [frc    (.getFontRenderContext g)
@@ -224,8 +225,8 @@
          (.isOnAir status))))
 
 (def near-black
-  "A gray that is close to black."
-  (Color. 20 20 20))
+  "The idle outline color, from the Ultimate palette."
+  palette/outline)
 
 (defn- paint-on-air
   "Draws an indication of whether the player being monitored by a row
@@ -239,7 +240,7 @@
         outline (java.awt.geom.RoundRectangle2D$Double. 1.0 1.0 (- w 2.0) (- h 2.0) 10.0 10.0)]
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setStroke g (java.awt.BasicStroke. 2.0))
-    (.setPaint g (if (on-air? n) Color/RED near-black))
+    (.setPaint g (if (on-air? n) palette/red near-black))
     (.draw g outline)
     (.setFont g (util/get-display-font :teko Font/BOLD 18))
     (let [frc    (.getFontRenderContext g)
@@ -319,8 +320,8 @@
         frac-frame (if half-frame (if (even? half-frame) "0" "5") "-")]
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setPaint g (case [remain? (and simulator? (not (prefs/dark-mode?)))]
-                   [true false]  (Color. 255 200 200)
-                   [false false] Color/white
+                   [true false]  palette/soft-red
+                   [false false] palette/text
                    [true true]   Color/red
                    [false true]  Color/black))
     (.setFont g (util/get-display-font :teko Font/PLAIN 16))
@@ -386,7 +387,7 @@
   (when-let [[pitch tempo master synced bpm-only] (tempo-values n)]
     (let [abs-pitch       (Math/abs (double pitch))]
       (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
-      (.setPaint g (Color/WHITE))
+      (.setPaint g palette/text)
       (.setFont g (util/get-display-font :teko Font/PLAIN 16))
       (.drawString g "Tempo" (int 4) (int 16))
       (.setFont g (util/get-display-font :teko Font/BOLD 20))
@@ -396,13 +397,13 @@
       (.setFont g (util/get-display-font :teko Font/PLAIN 14))
       (.drawString g "%" (int 56) (int 40)))
     (when synced
-      (when bpm-only (.setPaint g Color/YELLOW))
+      (when bpm-only (.setPaint g palette/amber))
       (let [frame (java.awt.geom.RoundRectangle2D$Double. 40.0 4.0 24.0 15.0 4.0 4.0)]
         (.fill g frame)
         (.setPaint g Color/BLACK)
         (.setFont g (util/get-display-font :teko Font/PLAIN (if bpm-only 15 14)))
         (.drawString g (if bpm-only "BPM" "SYNC") (int 42) (int 16))))
-    (.setPaint g (if master Color/ORANGE Color/WHITE))
+    (.setPaint g (if master palette/amber palette/text))
     (let [frame        (java.awt.geom.RoundRectangle2D$Double. 68.0 1.0 50.0 38.0 8.0 8.0)
           clip         (.getClip g)
           tempo-string (clojure.string/replace (format-tempo tempo) " " "!")]
@@ -416,7 +417,7 @@
             (.setClip g clip))
         (.drawString g "BPM" (int 97) (int 36)))
       (.setFont g (util/get-display-font :segment Font/PLAIN 16))
-      (.setColor g (if master Color/ORANGE Color/WHITE))
+      (.setColor g (if master palette/amber palette/text))
       (.drawString g (subs tempo-string 0 4) (int 68) (int 22))
       (.setFont g (util/get-display-font :segment Font/PLAIN 12))
       (.drawString g (subs tempo-string 4) (int 107) (int 22)))))
@@ -628,9 +629,9 @@
         tempo          (scaled-canvas s 120 40 (partial paint-tempo n))
         last-tempo     (atom nil)
         title-label    (seesaw/label :text "[track metadata not available]"
-                                     :font (Font. "sansserif" Font/ITALIC (scaled s 14)) :foreground Color/yellow)
+                                     :font (Font. "sansserif" Font/ITALIC (scaled s 14)) :foreground palette/text)
         artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/BOLD (scaled s 13))
-                                     :foreground Color/green)
+                                     :foreground palette/light-blue)
         usb-name       (seesaw/label :id :usb-name :foreground :white :font text-font
                                      :text (if (opus-quad?)
                                              (first (opus-slot-state n))

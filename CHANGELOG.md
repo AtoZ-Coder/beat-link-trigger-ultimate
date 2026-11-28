@@ -22,6 +22,7 @@ This fork of Beat Link Trigger focuses on live show monitoring and basic OSC inp
 - The user guide and README were rewritten for this scope. Pages for removed features are gone.
 - New app icon (three-band waveform with playhead), used for the macOS and Windows installers and for app windows.
 - Simulate > Activation and Deactivation now work for OSC triggers without expressions.
+- New default "Ultimate (OLED black)" theme: pure black backgrounds and accent colors taken from the icon (blue, green, amber, red) across the Triggers window, status bar, Player Status, MIDI Timecode window and code editor.
 
 ### Added
 

@@ -2,6 +2,7 @@
   "Implements the main window, displaying a list of triggers that send
   events in response to changes in CDJ states."
   (:require [beat-link-trigger.carabiner :as carabiner]
+            [beat-link-trigger.palette :as palette]
             [beat-link-trigger.connection :as connection]
             [beat-link-trigger.editors :as editors]
             [beat-link-trigger.expressions :as expressions]
@@ -410,7 +411,7 @@
           track-description       (:track-description @(:locals @(seesaw/user-data trigger)))
           metadata-summary        (:metadata-summary @(:locals @(seesaw/user-data trigger)))]
       (if (nil? selection)
-        (do (seesaw/config! status-label :foreground "red")
+        (do (seesaw/config! status-label :foreground palette/red)
             (seesaw/value! status-label "No Player selected.")
             (update-player-state trigger false false nil))
         (let [device-number (int (.number selection))
@@ -420,11 +421,11 @@
             (if (instance? CdjStatus status)
               (do (seesaw/config! status-label :foreground (:valid-status-color @theme-colors))
                   (seesaw/value! status-label (build-status-label status track-description metadata-summary)))
-              (do (seesaw/config! status-label :foreground "red")
+              (do (seesaw/config! status-label :foreground palette/red)
                   (seesaw/value! status-label (cond (some? status)       "Non-Player status received."
                                                     (not (util/online?)) "Offline."
                                                     :else                "No status received."))))
-            (do (seesaw/config! status-label :foreground "red")
+            (do (seesaw/config! status-label :foreground palette/red)
                 (seesaw/value! status-label (if (util/online?) "Player not found." "Offline."))
                 (update-player-state trigger false false nil))))))
     (catch Exception e
@@ -447,7 +448,7 @@
             (seesaw/value! enabled-label "Enabled:")
             (seesaw/config! enabled :visible? true)
             (seesaw/config! state :visible? true))
-        (do (seesaw/config! enabled-label :foreground "red")
+        (do (seesaw/config! enabled-label :foreground palette/red)
             (seesaw/value! enabled-label "Set OSC host:port and /address.")
             (seesaw/config! enabled :visible? false)
             (seesaw/config! state :visible? false))))
@@ -489,7 +490,7 @@
   ([]
    (adjust-triggers (prefs/dark-mode?)))
   ([dark?]
-   (swap! theme-colors assoc :valid-status-color (if dark? Color/CYAN Color/BLUE))
+   (swap! theme-colors assoc :valid-status-color (if dark? palette/light-blue palette/blue))
    (when (seq (get-triggers))
      (loop [triggers       (get-triggers)
             trigger-index  1
@@ -550,15 +551,15 @@
 
     (if (:tripped state)
       (do  ; Draw the inner filled circle showing the trigger is tripped
-        (.setPaint g Color/green)
+        (.setPaint g palette/green)
         (.fill g (java.awt.geom.Ellipse2D$Double. 4.0 4.0 (- w 8.0) (- h 8.0))))
       (when (:playing state)  ; Draw the inner gray circle showing it would trip if it were not disabled
-        (.setPaint g Color/lightGray)
+        (.setPaint g palette/muted)
         (.fill g (java.awt.geom.Ellipse2D$Double. 4.0 4.0 (- w 8.0) (- h 8.0)))))
 
     ;; Draw the outer circle that reflects the enabled state
     (.setStroke g (java.awt.BasicStroke. 2.0))
-    (.setPaint g (if enabled? Color/green Color/red))
+    (.setPaint g (if enabled? palette/green palette/red))
     (.draw g outline)
     (when-not enabled?
       (.clip g outline)
@@ -1562,7 +1563,7 @@
          (when conn-label
            (seesaw/config! conn-label
                            :text (or conn-text "")
-                           :foreground (if (= :reconnecting conn-state) Color/ORANGE Color/GRAY)
+                           :foreground (if (= :reconnecting conn-state) palette/amber palette/muted)
                            :tip (when (= :reconnecting conn-state)
                                   (str "<html>Network interfaces found:<br>"
                                        (clojure.string/join "<br>" (help/list-network-interfaces))))
@@ -1579,7 +1580,7 @@
   "Creates the status bar shown at the top of the Triggers window."
   []
   (let [conn-label  (seesaw/label :id :connection-status :visible? false)
-        problem-btn (seesaw/button :id :problems :visible? false :foreground Color/RED
+        problem-btn (seesaw/button :id :problems :visible? false :foreground palette/red
                                    :listen [:action (fn [_]
                                                       (problems/clear!)
                                                       (try
@@ -1733,7 +1734,7 @@
       (do
         ;; Open the trigger window
         (swap! theme-colors assoc :valid-status-color
-               (if (prefs/dark-mode?) Color/CYAN Color/BLUE))
+               (if (prefs/dark-mode?) palette/light-blue palette/blue))
         (create-trigger-window)
 
         ;; Be able to react to players coming and going
