@@ -646,6 +646,47 @@
                         "Mounted")]
     (str media-name (util/media-contents details))))
 
+(defn- layout-player-row
+  "Arranges the components of a Player Status cell into one full-width
+  row at scale factor `s`. A narrow block on the left leads with the
+  tempo; the track details are small beneath it. The scrolling waveform
+  takes the rest of the row, with the play position fixed under a
+  center needle, and the whole-track overview runs underneath. Returns
+  the row and the information block."
+  [s {:keys [player title-label artist-label big-tempo on-air beat time remain mood-label bank-label
+             usb-gear usb-label usb-name sd-gear sd-label sd-name art detail preview n]}]
+  (let [gap        (scaled s 3)
+        text-wmax  (str "growx, wmin 10, wmax " (scaled s 200))
+        info       (mig/mig-panel
+                    :background palette/black
+                    :constraints [(str "insets " gap ", gap " gap " " (scaled s 1)) "" ""]
+                    :items [[player "spany 2, top"]
+                            [title-label (str "span 2, " text-wmax ", wrap")]
+                            [artist-label (str "span 2, " text-wmax ", wrap")]
+                            [big-tempo "span, wrap"]
+                            [on-air "span, split 4, flowy"] [beat ""]
+                            [time "gapleft push"] [remain "wrap"]
+                            [mood-label "span, split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]
+                            [usb-gear "span, split 6, hidemode 3"] [usb-label ""]
+                            [usb-name (str "wmax " (scaled s 90))]
+                            [sd-gear "hidemode 3"] [sd-label ""] [sd-name (str "wmax " (scaled s 90))]])
+        wave-panel (mig/mig-panel
+                    :background palette/black
+                    :constraints [(str "insets " gap ", gap 0, fill") "[grow]" ""]
+                    :items (if detail
+                             [[detail (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 60) ", wrap")]
+                              [preview (str "growx, wmin " (scaled s 300) ", height " (scaled s 40) "!")]]
+                             [[preview (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 56))]]))
+        row        (seesaw/border-panel :id (keyword (str "player-" n))
+                                        :background palette/black
+                                        :west info
+                                        :center wave-panel)]
+    (.setVisible ^JComponent art false)  ; Artwork is not shown in the compact rows.
+    ;; Separate the stacked rows, and remember the information block so the window can tell how wide it is.
+    (.setBorder ^JComponent row (javax.swing.BorderFactory/createMatteBorder 0 0 1 0 palette/outline))
+    (.putClientProperty ^JComponent row ::info info)
+    {:row row :info info}))
+
 (defn- create-player-cell
   "Create a cell for a player, given the shutdown channel, the scale
   factor at which to draw the cell, an atom holding the waveform detail
@@ -702,35 +743,13 @@
         bank-icon      (IconFontSwing/buildIcon FontAwesome/SLIDERS (float (* s 10.5)) palette/muted)
         bank-label     (seesaw/label :id :bank-label :text "Natural 2" :foreground palette/muted :font small-font
                                      :icon bank-icon :visible? false)
-        ;; Each player is one full-width row. A narrow block on the left leads with the tempo; the track
-        ;; details are small beneath it. The scrolling waveform takes the rest of the row, with the play
-        ;; position fixed under a center needle, and the whole-track overview runs underneath.
-        gap            (scaled s 3)
-        text-wmax      (str "growx, wmin 10, wmax " (scaled s 200))
-        info           (mig/mig-panel
-                        :background palette/black
-                        :constraints [(str "insets " gap ", gap " gap " " (scaled s 1)) "" ""]
-                        :items [[player "spany 2, top"]
-                                [title-label (str "span 2, " text-wmax ", wrap")]
-                                [artist-label (str "span 2, " text-wmax ", wrap")]
-                                [big-tempo "span, wrap"]
-                                [on-air "span, split 3, flowy"] [beat ""]
-                                [time "gapleft push"] [remain "wrap"]
-                                [mood-label "span, split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]
-                                [usb-gear "span, split 6, hidemode 3"] [usb-label ""] [usb-name (str "wmax " (scaled s 90))]
-                                [sd-gear "hidemode 3"] [sd-label ""] [sd-name (str "wmax " (scaled s 90))]])
-        _              (.setVisible ^JComponent art false)  ; Artwork is not shown in the compact rows.
-        wave-panel     (mig/mig-panel
-                        :background palette/black
-                        :constraints [(str "insets " gap ", gap 0, fill") "[grow]" ""]
-                        :items (if detail
-                                 [[detail (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 60) ", wrap")]
-                                  [preview (str "growx, wmin " (scaled s 300) ", height " (scaled s 40) "!")]]
-                                 [[preview (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 56))]]))
-        row            (seesaw/border-panel :id (keyword (str "player-" n))
-                                            :background palette/black
-                                            :west info
-                                            :center wave-panel)
+        {:keys [row info]} (layout-player-row s {:player player :title-label title-label
+                                                 :artist-label artist-label :big-tempo big-tempo
+                                                 :on-air on-air :beat beat :time time :remain remain
+                                                 :mood-label mood-label :bank-label bank-label
+                                                 :usb-gear usb-gear :usb-label usb-label :usb-name usb-name
+                                                 :sd-gear sd-gear :sd-label sd-label :sd-name sd-name
+                                                 :art art :detail detail :preview preview :n n})
         md-listener    (reify TrackMetadataListener
                          (metadataChanged [_this md-update]
                            (when (= n (.player md-update))
@@ -776,10 +795,6 @@
                              (when label
                                (seesaw/invoke-later
                                  (seesaw/config! label :text (media-description slot-reference)))))))]
-
-    ;; Separate the stacked rows, and remember the information block so the window can tell how wide it is.
-    (.setBorder ^JComponent row (javax.swing.BorderFactory/createMatteBorder 0 0 1 0 palette/outline))
-    (.putClientProperty ^JComponent row ::info info)
 
     ;; Display the magnify cursor over the waveform detail component,
     ;; and open a standalone window on the waveform when it is clicked.
