@@ -1786,7 +1786,7 @@
          (when conn-label
            (seesaw/config! conn-label
                            :text (or conn-text "")
-                           :foreground (if (= :reconnecting conn-state) Color/ORANGE (seesaw/color :gray))
+                           :foreground (if (= :reconnecting conn-state) Color/ORANGE Color/GRAY)
                            :tip (when (= :reconnecting conn-state)
                                   (str "<html>Network interfaces found:<br>"
                                        (clojure.string/join "<br>" (help/list-network-interfaces))))
