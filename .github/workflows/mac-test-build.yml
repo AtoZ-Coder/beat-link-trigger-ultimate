@@ -1,13 +1,13 @@
 name: Mac test build (unsigned .pkg)
 
-# Builds an unsigned Apple Silicon macOS installer for testing. It needs no signing
-# secrets. Run it by hand from the Actions tab, or push to a test branch.
+# Builds an unsigned Apple Silicon macOS installer for testing. It needs no
+# signing secrets. It runs only when asked: push to the build/mac branch, or
+# start it from the Actions tab once this file is on main.
 on:
   workflow_dispatch:
   push:
     branches:
-      - 'test/**'
-      - 'claude/project-thread-v4t3gb'
+      - 'build/mac'
 
 permissions:
   contents: write
