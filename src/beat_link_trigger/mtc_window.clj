@@ -1,0 +1,128 @@
+(ns beat-link-trigger.mtc-window
+  "The window that configures MIDI Time Code output: which MIDI port to
+  send to, the frame rate, the starting hour, and whether to follow the
+  active player or one chosen player. Settings are saved in the
+  preferences and restored at startup."
+  (:require [beat-link-trigger.mtc :as mtc]
+            [beat-link-trigger.prefs :as prefs]
+            [beat-link-trigger.util :as util]
+            [overtone.midi :as midi]
+            [seesaw.core :as seesaw]
+            [seesaw.mig :as mig]
+            [taoensso.timbre :as timbre])
+  (:import [beat_link_trigger.util MidiChoice]
+           [javax.swing JFrame]))
+
+(defonce ^{:private true :doc "The window, once created."} window (atom nil))
+
+(defn- open-receiver
+  "Opens the named MIDI output and returns its receiver, or `nil`."
+  [device-name]
+  (when device-name
+    (try
+      (:receiver (midi/midi-out (str "^" (java.util.regex.Pattern/quote device-name) "$")))
+      (catch Throwable t
+        (timbre/warn t "Unable to open MIDI output for timecode:" device-name)
+        nil))))
+
+(defn- save-settings
+  "Stores the user-facing MTC settings in the preferences."
+  []
+  (prefs/put-preferences
+   (assoc (prefs/get-preferences) :mtc
+          (select-keys @mtc/config [:enabled? :output-name :fps :offset-ms :follow-active? :player]))))
+
+(defn apply-settings!
+  "Applies a map of MTC settings (as saved in the preferences), opening
+  the MIDI output if needed, and starts sending if enabled."
+  [settings]
+  (let [{:keys [output-name]} settings
+        receiver              (when (and (:enabled? settings) output-name)
+                                (open-receiver output-name))]
+    (mtc/configure! (assoc (select-keys settings [:enabled? :output-name :fps :offset-ms :follow-active? :player])
+                           :receiver receiver))))
+
+(defn restore-from-preferences
+  "Called at startup: restores saved MTC settings and starts sending if
+  they were enabled."
+  []
+  (when-let [settings (:mtc (prefs/get-preferences))]
+    (try
+      (apply-settings! settings)
+      (catch Throwable t
+        (timbre/error t "Problem restoring MIDI timecode settings")))))
+
+(defn- format-timecode
+  [{:keys [hours minutes seconds frames]}]
+  (format "%02d:%02d:%02d:%02d" hours minutes seconds frames))
+
+(defn- create-window
+  []
+  (let [cfg        @mtc/config
+        outputs    (util/get-midi-outputs)
+        current    (first (filter #(= (:output-name cfg) (.full_name ^MidiChoice %)) outputs))
+        enabled    (seesaw/checkbox :id :enabled :text "Send MIDI timecode" :selected? (:enabled? cfg))
+        output     (seesaw/combobox :id :output :model outputs)
+        fps        (seesaw/combobox :id :fps :model [24 25 30])
+        hour       (seesaw/spinner :id :hour
+                                   :model (seesaw/spinner-model (long (quot (or (:offset-ms cfg) 0) 3600000))
+                                                                :from 0 :to 23))
+        follow     (seesaw/checkbox :id :follow :text "Follow active player"
+                                    :tip "Follow the tempo master while it plays, otherwise the lowest-numbered playing player."
+                                    :selected? (:follow-active? cfg))
+        player     (seesaw/combobox :id :player :model (range 1 7))
+        status     (seesaw/label :id :status :text "Not sending.")
+        apply!     (fn [_]
+                     (let [^MidiChoice choice (seesaw/selection output)
+                           settings           {:enabled?       (seesaw/value enabled)
+                                               :output-name    (when choice (.full_name choice))
+                                               :fps            (seesaw/selection fps)
+                                               :offset-ms      (* 3600000 (long (seesaw/value hour)))
+                                               :follow-active? (seesaw/value follow)
+                                               :player         (seesaw/selection player)}]
+                       (seesaw/config! player :enabled? (not (:follow-active? settings)))
+                       (future
+                         (apply-settings! settings)
+                         (save-settings))))
+        ^JFrame root (seesaw/frame :title "MIDI Timecode Output" :on-close :hide
+                                   :content (mig/mig-panel
+                                             :items [[enabled "span, wrap"]
+                                                     ["MIDI output:" "align right"] [output "wrap"]
+                                                     ["Frame rate:" "align right"] [fps "split 2"] ["fps" "wrap"]
+                                                     ["Start hour:" "align right"] [hour "wrap"]
+                                                     [follow "span, wrap"]
+                                                     ["Or follow player:" "align right"] [player "wrap"]
+                                                     [status "span, gaptop unrelated"]]))
+        timer      (seesaw/timer (fn [_]
+                                   (let [{:keys [source timecode]} @mtc/status]
+                                     (seesaw/config! status :text
+                                                     (cond
+                                                       (not (:enabled? @mtc/config)) "Not sending."
+                                                       (nil? (:receiver @mtc/config)) "MIDI output not available."
+                                                       (nil? source) "Waiting for a playing player."
+                                                       :else (str "Player " source "  "
+                                                                  (if timecode (format-timecode timecode) "")))))
+                                   nil)
+                                 :delay 100)]
+    (when current (seesaw/selection! output current))
+    (seesaw/selection! fps (if (#{24 25 30} (:fps cfg)) (:fps cfg) 25))
+    (seesaw/selection! player (or (:player cfg) 1))
+    (seesaw/config! player :enabled? (not (:follow-active? cfg)))
+    (doseq [w [enabled follow]] (seesaw/listen w :item-state-changed apply!))
+    (doseq [w [output fps player]] (seesaw/listen w :action-performed apply!))
+    (seesaw/listen hour :state-changed apply!)
+    (seesaw/listen root :window-closed (fn [_] (.stop ^javax.swing.Timer timer)))
+    (seesaw/pack! root)
+    (.setLocationRelativeTo root nil)
+    root))
+
+(defn show-window
+  "Opens the MIDI Timecode Output window, creating it the first time."
+  []
+  (seesaw/invoke-later
+   (try
+     (let [^JFrame frame (or @window (reset! window (create-window)))]
+       (seesaw/show! frame)
+       (.toFront frame))
+     (catch Throwable t
+       (timbre/error t "Problem opening MIDI Timecode window")))))

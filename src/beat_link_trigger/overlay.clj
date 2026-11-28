@@ -15,7 +15,7 @@
             [selmer.parser :as parser]
             [cheshire.core :as json]
             [beat-link-trigger.prefs :as prefs]
-            [beat-link-trigger.show-util :as show-util]
+            [beat-link-trigger.track-files :as track-files]
             [beat-link-trigger.tree-node]
             [beat-link-trigger.util :as util]
             [seesaw.core :as seesaw]
@@ -142,7 +142,7 @@
   [^java.nio.file.Path track-root ^String file-name]
   (let [path (.resolve track-root file-name)]
      (when (java.nio.file.Files/isReadable path)
-       (show-util/read-edn-path path))))
+       (track-files/read-edn-path path))))
 
 (defn- read-sample-track-internal
   "Once we have obtained a proper path (dependent on if we are running
@@ -151,12 +151,12 @@
   (let [ref (DataReference. player
                             (rand-nth [CdjStatus$TrackSourceSlot/USB_SLOT CdjStatus$TrackSourceSlot/SD_SLOT])
                             (inc (rand-int 3000)))]
-    {:art       (show-util/read-art path ref)
-     :beat-grid (show-util/read-beat-grid path ref)
-     :cue-list  (show-util/read-cue-list path)
-     :detail    (show-util/read-detail path ref)
-     :preview   (show-util/read-preview path ref)
-     :phrases   (when-let [raw-ss (show-util/read-song-structure path)]
+    {:art       (track-files/read-art path ref)
+     :beat-grid (track-files/read-beat-grid path ref)
+     :cue-list  (track-files/read-cue-list path)
+     :detail    (track-files/read-detail path ref)
+     :preview   (track-files/read-preview path ref)
+     :phrases   (when-let [raw-ss (track-files/read-song-structure path)]
                   (RekordboxAnlz$SongStructureTag. (ByteBufferKaitaiStream. raw-ss)))
      :metadata  (-> (read-edn-file path "metadata.edn")
                     (reformat-sample-metadata ref))

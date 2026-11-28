@@ -745,51 +745,30 @@
 
 (defn tracks-for-simulation
   "Return a list of all the candidate tracks that can be used to set up a
-  simulation context, which is a list of integers (representing the
-  sample tracks embedded in Beat Link Trigger) and tuples of show
-  files and track signatures (representing all tracks present in all
-  open shows). If `phrases-required?` is `true`, then only candidates
-  with song structure information are returned."
+  simulation context: integers representing the sample tracks embedded
+  in Beat Link Trigger. If `phrases-required?` is `true`, then only
+  candidates with song structure information are returned."
   ([]
    (tracks-for-simulation false))
   ([phrases-required?]
-   (let [shows   @@(requiring-resolve 'beat-link-trigger.show-util/open-shows)
-         samples @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data)]
-     (cond->> (apply concat
-                     (keys samples)
-                     (for [file (keys shows)]
-                       (map (fn [signature] [file signature]) (keys (get-in shows [file :tracks])))))
+   (let [samples @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data)]
+     (cond->> (keys samples)
        phrases-required?
-       (filter (fn [entry]
-                 (if (number? entry)
-                   (get-in samples [entry :phrases])
-                   (let [[file signature] entry]
-                     (get-in shows [file :tracks signature :song-structure])))))))))
+       (filter (fn [entry] (get-in samples [entry :phrases])))))))
 
 (defn data-for-simulation
   "Finds the track metadata for a track about to be simulated. If `:entry`
-  is supplied, it holds either a number representing one of the sample
-  tracks embedded in BLT, or a tuple of [file signature] identifying a
-  track in an open show. If not supplied, a random track will be
-  chosen using `tracks-for-simulation` and the value (if any) passed
-  with `:phrases-required?`."
+  is supplied, it holds a number representing one of the sample tracks
+  embedded in BLT. If not supplied, a random track will be chosen using
+  `tracks-for-simulation` and the value (if any) passed with
+  `:phrases-required?`."
   [& {:keys [entry phrases-required?]}]
-  (let [entry (or entry (rand-nth (tracks-for-simulation phrases-required?)))]
-    (if (number? entry)
-      (let [sample (get @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data) entry)]
-        (merge (select-keys sample [:cue-list :metadata :preview :detail :signature])
-               {:song-structure    (:phrases sample)
-                :grid              (:beat-grid sample)
-                :phrases-required? (boolean phrases-required?)}))
-      (let [[file signature] entry
-            show             (get @@(requiring-resolve 'beat-link-trigger.show-util/open-shows) file)
-            track            (get-in show [:tracks signature])
-            track-root       ((requiring-resolve 'beat-link-trigger.show-util/build-track-path) show signature)]
-        (merge (select-keys track [:grid :metadata :song-structure])
-               {:cue-list          ((requiring-resolve 'beat-link-trigger.show-util/read-cue-list) track-root)
-                :preview           (WaveformPreviewComponent/.getWaveformPreview ((:preview track)))
-                :detail            ((requiring-resolve 'beat-link-trigger.show-util/read-detail) track-root)
-                :phrases-required? (boolean phrases-required?)})))))
+  (let [entry  (or entry (rand-nth (tracks-for-simulation phrases-required?)))
+        sample (get @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data) entry)]
+    (merge (select-keys sample [:cue-list :metadata :preview :detail :signature])
+           {:song-structure    (:phrases sample)
+            :grid              (:beat-grid sample)
+            :phrases-required? (boolean phrases-required?)})))
 
 (defn- phrase-beat-range
   "Once `*simulating*` has been set up with track data to be simulated
