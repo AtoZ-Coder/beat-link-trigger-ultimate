@@ -827,7 +827,7 @@
   the screen, and shown."
   [trigger-frame globals]
   (let [^JFrame window @player-window]
-    (util/restore-window-position window :player-status trigger-frame)
+    (ui-scale/restore-window window :player-status trigger-frame)  ; Same display as last time, if connected.
     (seesaw/show! window)
     (.toFront window)
     (.setAlwaysOnTop window (boolean (:player-status-always-on-top @globals)))))
@@ -1098,7 +1098,7 @@
                                            (.removeLifecycleListener virtual-cdj stop-listener)
                                            (doseq [^JFrame detail (vals @waveform-windows)]
                                              (.dispose detail))))
-      (seesaw/listen root :component-moved (fn [_] (util/save-window-position root :player-status true)))
+      (ui-scale/remember-window root :player-status false)  ; Remember the display, and whether maximized.
       (seesaw/listen root :component-resized (fn [_] (.restart resize-timer)))
       (.addWindowStateListener root (reify java.awt.event.WindowStateListener
                                       (windowStateChanged [_this _] (.restart resize-timer))))

@@ -462,7 +462,11 @@
       (.addWindowStateListener frame (reify java.awt.event.WindowStateListener
                                        (windowStateChanged [_this _] (.restart timer))))
       (reset! host-window {:frame frame :decks decks})
-      (.setLocationRelativeTo frame @@(requiring-resolve 'beat-link-trigger.triggers/trigger-frame))
+      (fit-host!)
+      ;; Open on the display it was last on, maximized if it was, and keep track of later moves.
+      (ui-scale/restore-window frame :playback-simulator
+                               @@(requiring-resolve 'beat-link-trigger.triggers/trigger-frame))
+      (ui-scale/remember-window frame :playback-simulator false)
       frame)))
 
 (defn- add-deck!
