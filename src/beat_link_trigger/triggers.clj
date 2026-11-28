@@ -8,7 +8,9 @@
             [beat-link-trigger.help :as help]
             [beat-link-trigger.lanes :as lanes]
             [beat-link-trigger.logs :as logs]
+            [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.menus :as menus]
+            [beat-link-trigger.mtc-window :as mtc-window]
             [beat-link-trigger.nrepl :as nrepl]
             [beat-link-trigger.players :as players]
             [beat-link-trigger.playlist-writer :as writer]
@@ -242,177 +244,14 @@
   (for [i (range -1 5)]
     (PlayerChoice. i)))
 
-(defn get-chosen-output
-  "Return the MIDI output to which messages should be sent for a given
-  trigger, opening it if this is the first time we are using it, or
-  reusing it if we already opened it. Returns `nil` if the output can
-  not currently be found (it was disconnected, or present in a loaded
-  file but not on this system). When available, `data` contains the
-  map retrieved from the trigger `user-data` atom so it does not need
-  to be reloaded."
+(defn osc-target-valid?
+  "Returns truthy if the trigger's OSC target and address are usable.
+  `data` is the map from the trigger `user-data` atom."
   ([trigger]
-   (get-chosen-output trigger @(seesaw/user-data trigger)))
+   (osc-target-valid? trigger @(seesaw/user-data trigger)))
   ([_ data]
-   (when-let [^MidiChoice selection (get-in data [:value :outputs])]
-     (let [device-name (.full_name selection)]
-       (or (get @util/opened-outputs device-name)
-           (try
-             (let [new-output (midi/midi-out (str "^" (java.util.regex.Pattern/quote device-name) "$"))]
-               (swap! util/opened-outputs assoc device-name new-output)
-               new-output)
-             (catch IllegalArgumentException e  ; The chosen output is not currently available
-               (timbre/debug e "Trigger using nonexisting MIDI output" device-name))
-             (catch Exception e  ; Some other problem opening the device
-               (timbre/error e "Problem opening device" device-name "(treating as unavailable)"))))))))
-
-(defn no-output-chosen
-  "Returns truthy if the MIDI output menu for a trigger is empty, which
-  will probably only happen if there are no MIDI outputs available on
-  the host system, but we still want to allow non-MIDI expressions to
-  operate."
-  ([trigger]
-   (no-output-chosen trigger @(seesaw/user-data trigger)))
-  ([_ data]
-   (not (get-in data [:value :outputs]))))
-
-(def ^:private clock-message
-  "A MIDI timing clock message that can be sent by any trigger that is
-  sending clock pulses."
-  (javax.sound.midi.ShortMessage. javax.sound.midi.ShortMessage/TIMING_CLOCK))
-
-(def ^:private start-message
-  "A MIDI clock start message that can be sent by any trigger that is
-  sending clock pulses."
-  (javax.sound.midi.ShortMessage. javax.sound.midi.ShortMessage/START))
-
-(def ^:private stop-message
-  "A MIDI clock stop message that can be sent by any trigger that is
-  sending clock pulses."
-  (javax.sound.midi.ShortMessage. javax.sound.midi.ShortMessage/STOP))
-
-(def ^:private continue-message
-  "A MIDI clock continue message that can be sent by any trigger that
-  is sending clock pulses."
-  (javax.sound.midi.ShortMessage. javax.sound.midi.ShortMessage/CONTINUE))
-
-(defn- clock-sender
-  "The loop which sends MIDI clock messages to synchronize a MIDI device
-  with the tempo received from beat-link, as long as the trigger is
-  enabled and our `running` atom holds a `true` value."
-  [trigger ^Metronome metro running]
-  (try
-    (timbre/info "Midi clock thread starting for Trigger"
-                 (:index (seesaw/value trigger)))
-    (let [last-beat-sent (atom nil)]
-      (loop []
-        (let [trigger-data  @(seesaw/user-data trigger)
-              output        (get-chosen-output trigger trigger-data)
-              snapshot      (.getSnapshot metro)
-              beat          (.getBeat snapshot)
-              next-beat-due (.getTimeOfBeat snapshot (inc beat))
-              sleep-ms      (- next-beat-due (System/currentTimeMillis))]
-          (when (and (some? output) (not= beat @last-beat-sent))
-            ;; Send a clock pulse if we are on a new beat as long as our MIDI output is present.
-            (midi/midi-send-msg (:receiver output) clock-message -1)
-            (reset! last-beat-sent beat))
-
-          (if (> sleep-ms 5)  ; Long enough to actually try sleeping until we are closer to due.
-            (try
-              (Thread/sleep (- sleep-ms 5))
-              (catch InterruptedException _))
-            (loop [target-time (+ (System/nanoTime)
-                                  (.toNanos java.util.concurrent.TimeUnit/MILLISECONDS sleep-ms))]
-              (when (and (not (Thread/interrupted))
-                         (< (System/nanoTime) target-time))
-                (recur target-time))))  ; Busy-waiting, woo hoo, hope you didn't need this core!
-
-          (when (and @running (= "Clock" (:message (:value trigger-data))) (enabled? trigger trigger-data))
-            (recur)))))  ;; We are still running, enabled, and set to send clock messages, so continue the loop.
-    (catch Throwable t
-      (timbre/error t "Problem running MIDI clock loop, exiting, for Trigger"
-                    (:index (seesaw/value trigger)))))
-  (timbre/info "Midi Clock thread ending for Trigger"
-               (:index (seesaw/value trigger))))
-
-(defn- clock-tempo
-  "Calculate how many MIDI clock messages per minute there should be
-  based on the latest status update seen by the trigger, as found
-  cached in the user data (MIDI sends 24 clock pulses per quarter
-  note, so we multiply the trigger tempo by 24.) If the Expression
-  Global `:use-fixed-sync-bpm` has a value, we pretend the playing
-  track has that BPM and calculate the effective tempo based on the
-  player pitch."
-  [trigger-data]
-  (let [bpm-override (:use-fixed-sync-bpm #_:clj-kondo/ignore expression-globals)
-        base-tempo   (if-let [^CdjStatus cached-status (:status trigger-data)]
-                       (if (= 65535 (.getBpm cached-status))
-                         (or bpm-override 120.0) ; Default to 120 bpm if the player has not loaded a track.
-                         (if bpm-override
-                           (* (org.deepsymmetry.beatlink.Util/pitchToMultiplier (.getPitch cached-status)) bpm-override)
-                           (.getEffectiveTempo cached-status)))
-                       (or bpm-override 120.0))]  ; Default to 120 bpm if we lost status information momentarily.
-    (* base-tempo 24.0)))
-
-(defonce ^{:doc "How much the tempo must change (in beats per minute) before we adjust the MIDI clock rate."}
-  midi-clock-sensitivity
-  (atom 0.01))
-
-(defn- clock-running?
-  "Checks whether the supplied trigger data contains an active MIDI
-  clock sender thread. If so, returns a truthy value after alerting
-  the thread if a tempo change has occurred so that it can react
-  immediately. The actual value returned when the clock thread is
-  running will be a tuple of the thread, its metronome, and its
-  running flag, to make it easy to shut down when necessary."
-  [trigger-data]
-  (let [[^Thread clock-thread ^Metronome metro :as all] (:clock trigger-data)]
-    (when (and clock-thread (.isAlive clock-thread))
-      (let [tempo (clock-tempo trigger-data)]
-        (when (> (Math/abs (- tempo (.getTempo metro))) @midi-clock-sensitivity)
-          (.setTempo metro tempo)      ; Tempo has changed, update metronome, and...
-          (.interrupt clock-thread)))  ; wake up the thread so it can adjust immediately.
-      all)))
-
-(defn- start-clock
-  "Checks for, and creates if necessary, a thread that sends MIDI clock
-  pulses based on the effective BPM of the watched player. If the
-  thread is already running, but the tempo has changed from what it is
-  sending, interrupts the thread so it can immediately react to the
-  new tempo."
-  [trigger]
-  (try
-    (swap! (seesaw/user-data trigger)
-           (fn [trigger-data]
-             (if (clock-running? trigger-data)
-               trigger-data  ; Clock is already running, and we have alerted it to tempo changes, so leave it as-is.
-               (let [running      (atom true)  ; We need to create a new thread and its metronome and shutdown flag.
-                     metro        (Metronome.)
-                     clock-thread (Thread. #(clock-sender trigger metro running) "MIDI clock sender")]
-                 (.setTempo metro (clock-tempo trigger-data))
-                 (.setDaemon clock-thread true)
-                 (.setPriority clock-thread (dec Thread/MAX_PRIORITY))
-                 (.start clock-thread)
-                 (assoc trigger-data :clock [clock-thread metro running])))))
-    (catch Throwable t
-      (timbre/error t "Problem trying to start or update MIDI clock thread."))))
-
-
-(defn- stop-clock
-  "Checks for, and stops and cleans up if necessary, any clock
-  synchronization thread that might be running on the trigger. To
-  optimize the common case when we don't need to do anything,
-  `trigger-data` contains the already-loaded trigger user data."
-  [trigger trigger-data]
-  (when (clock-running? trigger-data)  ; Skip entirely if we have nothing to do.
-    (try
-      (swap! (seesaw/user-data trigger)
-             (fn [trigger-data]
-               (when-let [[^Thread clock-thread _ running] (clock-running? trigger-data)]
-                 (reset! running false)
-                 (.interrupt clock-thread))
-               (dissoc trigger-data :clock)))
-      (catch Throwable t
-        (timbre/error t "Problem trying to stop MIDI clock thread.")))))
+   (let [{:keys [osc-target osc-address]} (:value data)]
+     (and (osc-out/parse-target osc-target) (osc-out/valid-address? osc-address)))))
 
 (defn- report-activation
   "Send a message indicating the player a trigger is watching has
@@ -426,15 +265,10 @@
    (report-activation trigger status data true))
   ([trigger status data real?]
    (try
-     (let [{:keys [note channel message send start start-stop]} (:value data)]
-       (timbre/debug "Reporting activation:" message note "on channel" channel)
-       (when-let [output (get-chosen-output trigger data)]
-         (case message
-           "Note"  (midi/midi-note-on output note 127 (dec channel))
-           "CC"    (midi/midi-control output note 127 (dec channel))
-           "Clock" (when (and send real?)
-                     (midi/midi-send-msg (:receiver output) (if (= "Start" start) start-message continue-message) -1))
-           nil))
+     (let [{:keys [message osc-target osc-address start-stop]} (:value data)]
+       (timbre/debug "Reporting activation:" message osc-target osc-address)
+       (when (= "OSC" message)
+         (osc-out/send! osc-target osc-address (int 1)))
        (when (and real? (= message "Link") (carabiner/sync-triggers?) start-stop)
          (beat-carabiner/start-transport))
        (run-trigger-function trigger :activation status (not real?)))
@@ -453,14 +287,10 @@
    (report-deactivation trigger status data true))
   ([trigger status data real?]
    (try
-     (let [{:keys [note channel message stop start-stop]} (:value data)]
-       (timbre/debug "Reporting deactivation:" message note "on channel" channel)
-       (when-let [output (get-chosen-output trigger data)]
-         (case message
-           "Note"  (midi/midi-note-off output note (dec channel))
-           "CC"    (midi/midi-control output note 0 (dec channel))
-           "Clock" (when (and stop real?) (midi/midi-send-msg (:receiver output) stop-message -1))
-           nil))
+     (let [{:keys [message osc-target osc-address start-stop]} (:value data)]
+       (timbre/debug "Reporting deactivation:" message osc-target osc-address)
+       (when (= "OSC" message)
+         (osc-out/send! osc-target osc-address (int 0)))
        (when (and real? (= message "Link") (carabiner/sync-triggers?))
          (beat-carabiner/unlock-tempo)
          (when start-stop (beat-carabiner/stop-transport)))
@@ -470,8 +300,7 @@
 
 (defn- update-player-state
   "If the Playing state of a device being watched by a trigger has
-  changed, send appropriate messages, start/update or stop its
-  associated clock synchronization thread, and record the new state.
+  changed, send appropriate messages and record the new state.
   Finally, run the Tracked Update Expression, if there is one, and we
   actually received a status update."
   [trigger playing on-air ^CdjStatus status]
@@ -494,10 +323,7 @@
           (when (carabiner/sync-triggers?)
             (if (beat-carabiner/valid-tempo? tempo)
               (beat-carabiner/lock-tempo tempo)
-              (beat-carabiner/unlock-tempo))))))
-    (if (and (= "Clock" (:message (:value updated))) (enabled? trigger updated))
-      (start-clock trigger)
-      (stop-clock trigger updated)))
+              (beat-carabiner/unlock-tempo)))))))
   (when (some? status)
     (run-trigger-function trigger :tracked status false))
   (seesaw/repaint! (seesaw/select trigger [:#state])))
@@ -604,28 +430,29 @@
     (catch Exception e
       (timbre/error e "Problem showing Trigger Player status."))))
 
-(defn- show-midi-status
-  "Set the visibility of the Enabled checkbox and the text and color
-  of its label based on whether the currently-selected MIDI output can
-  be found. This function must be called on the Swing Event Update
+(defn- show-output-status
+  "Set the visibility of the Enabled menu and the text and color of
+  its label based on whether an OSC trigger has a usable target and
+  address. This function must be called on the Swing Event Update
   thread since it interacts with UI objects."
   [trigger]
   (try
     (let [enabled-label (seesaw/select trigger [:#enabled-label])
           enabled       (seesaw/select trigger [:#enabled])
           state         (seesaw/select trigger [:#state])
-          output        (get-chosen-output trigger)]
-      (if (or output (no-output-chosen trigger))
+          data          @(seesaw/user-data trigger)
+          osc?          (= "OSC" (get-in data [:value :message]))]
+      (if (or (not osc?) (osc-target-valid? trigger data))
         (do (seesaw/config! enabled-label :foreground (UIManager/getColor "windowText"))
             (seesaw/value! enabled-label "Enabled:")
             (seesaw/config! enabled :visible? true)
             (seesaw/config! state :visible? true))
         (do (seesaw/config! enabled-label :foreground "red")
-            (seesaw/value! enabled-label "Not found.")
+            (seesaw/value! enabled-label "Set OSC host:port and /address.")
             (seesaw/config! enabled :visible? false)
             (seesaw/config! state :visible? false))))
     (catch Exception e
-      (timbre/error e "Problem showing Trigger MIDI status."))))
+      (timbre/error e "Problem showing Trigger output status."))))
 
 (defn get-triggers
   "Returns the list of triggers that currently exist. If `show` is
@@ -814,6 +641,15 @@
   []
   {:creating true :playing false :tripped false :locals (atom {})})
 
+(defn translate-legacy-message
+  "Triggers saved before MIDI output was removed may use the Note, CC
+  or Clock message types. Those become OSC triggers with the default
+  target, so they keep working once an OSC target is set."
+  [m]
+  (if (#{"Note" "CC" "Clock"} (:message m))
+    (assoc m :message "OSC")
+    m))
+
 (defn- load-trigger-from-map
   "Repopulate the content of a trigger row from a map as obtained from
   the preferences, a save file, or an export file."
@@ -837,7 +673,7 @@
                (swap! (seesaw/user-data trigger) assoc :expression-load-error true)
                (timbre/error e (str "Problem parsing " (:title editor-info)
                                     " when loading Triggers. Expression:\n" expr "\n"))))))))
-   (seesaw/value! trigger m)
+   (seesaw/value! trigger (translate-legacy-message m))
    (swap! (seesaw/user-data trigger) dissoc :creating)
    (let [[_ exception] (run-trigger-function trigger :setup nil false)]
      (when exception
@@ -888,8 +724,7 @@
   ([m index]
    (create-trigger-row m index nil))
   ([m index show]
-   (let [outputs (util/get-midi-outputs)
-         gear    (seesaw/button :id :gear :icon (seesaw/icon (prefs/gear-icon false)))
+   (let [gear    (seesaw/button :id :gear :icon (seesaw/icon (prefs/gear-icon false)))
          panel   (mig/mig-panel
                   :id :panel
                   :items [[(seesaw/label :id :from-show :text "Triggers from no Show." :visible? false :halign :center)
@@ -905,38 +740,21 @@
 
                           [(seesaw/label :id :status :text "Checking...")  "gap unrelated, span, wrap"]
 
-                          ["MIDI Output:" "span 2, alignx trailing"]
-                          [(seesaw/combobox :id :outputs
-                                            :model (concat outputs
-                                                           ;; Preserve existing selection even if now missing.
-                                                           (when (and (some? m) (not ((set outputs) (:outputs m))))
-                                                             [(:outputs m)])
-                                                           ;; Offer escape hatch if no MIDI devices available.
-                                                           (when (and (:outputs m) (empty? outputs))
-                                                             [nil]))
+                          ["Message:" "span 2, alignx trailing"]
+                          [(seesaw/combobox :id :message :model ["OSC" "Link" "Custom"]
                                             :listen [:item-state-changed cache-value])]
 
-                          ["Message:" "gap unrelated"]
-                          [(seesaw/combobox :id :message :model ["Note" "CC" "Clock" "Link" "Custom"]
-                                            :listen [:item-state-changed cache-value])]
-
-                          [(seesaw/spinner :id :note :model (seesaw/spinner-model 127 :from 1 :to 127)
-                                           :listen [:state-changed cache-value]) "hidemode 3"]
-                          [(seesaw/checkbox :id :send :selected? true :visible? false
-                                            :listen [:state-changed cache-value]) "hidemode 3"]
+                          [(seesaw/text :id :osc-target :columns 14 :text "127.0.0.1:7000"
+                                        :tip "Where to send OSC, as host:port"
+                                        :paint (partial util/paint-placeholder "host:port")) "hidemode 3"]
+                          [(seesaw/text :id :osc-address :columns 14
+                                        :text (str "/blt/trigger/" index)
+                                        :tip "OSC address. Sends 1 when the trigger activates, 0 when it deactivates."
+                                        :paint (partial util/paint-placeholder "/address")) "hidemode 3"]
                           [(seesaw/checkbox :id :bar :text "Align bars" :selected? true :visible? false
                                             :listen [:state-changed cache-value]) "hidemode 3"]
                           [(seesaw/checkbox :id :start-stop :text "Start/Stop" :selected? false :visible? false
                                             :listen [:state-changed cache-value]) "hidemode 3"]
-
-                          [(seesaw/label :id :channel-label :text "Channel:") "gap unrelated, hidemode 3"]
-                          [(seesaw/combobox :id :start :model ["Start" "Continue"] :visible? false
-                                            :listen [:item-state-changed cache-value]) "hidemode 3"]
-
-                          [(seesaw/spinner :id :channel :model (seesaw/spinner-model 1 :from 1 :to 16)
-                                           :listen [:state-changed cache-value]) "hidemode 3"]
-                          [(seesaw/checkbox :id :stop :text "Stop" :selected? true :visible? false
-                                            :listen [:item-state-changed cache-value]) "hidemode 3"]
 
                           [(seesaw/label :id :enabled-label :text "Enabled:") "gap unrelated"]
                           [(seesaw/combobox :id :enabled :model ["Never" "On-Air" "Custom" "Always"]
@@ -1033,28 +851,23 @@
                                           (seesaw/invoke-later ; Make sure menu value cache update has happened.
                                             (swap! (seesaw/user-data panel) dissoc :status) ; Clear cached status.
                                             (show-device-status panel))))
-     (seesaw/listen (seesaw/select panel [:#outputs])
-                    :item-state-changed (fn [_] ; Update output status when selection changes.
-                                          ;; We need to do this later to ensure the other item-state-changed
-                                          ;; handler has had a chance to update the trigger data first.
-                                          (seesaw/invoke-later (show-midi-status panel))))
-
-     ;; Tie the enabled state of the start/continue menu to the send checkbox
-     (let [{:keys [send start]} (seesaw/group-by-id panel)]
-       (bind/bind (bind/selection send)
-                  (bind/property start :enabled?)))
+     ;; Cache and check the OSC fields as they are typed, since the trigger cannot be found
+     ;; from a DocumentEvent.
+     (doseq [field [(seesaw/select panel [:#osc-target]) (seesaw/select panel [:#osc-address])]]
+       (seesaw/listen field :document (fn [_]
+                                        (cache-value field)
+                                        (show-output-status panel))))
 
      ;; Open an editor window if Custom is chosen for a message type and the activation expression is empty,
      ;; and open the Carabiner Connection window if Link is chosen and there is no current connection.
-     ;; Also swap channel and note values for start/stop options when Clock is chosen, and for bar alignment
-     ;; and Link start/stop checkboxes when Link is chosen.
+     ;; Also show the OSC fields when OSC is chosen, and the bar alignment and Link start/stop
+     ;; checkboxes when Link is chosen.
      (let [message-menu (seesaw/select panel [:#message])]
        (seesaw/listen
         message-menu
         :action-performed (fn [_]
-                            (let [choice                                (seesaw/selection message-menu)
-                                  {:keys [note send channel-label start
-                                          channel stop bar start-stop]} (seesaw/group-by-id panel)]
+                            (let [choice                                     (seesaw/selection message-menu)
+                                  {:keys [osc-target osc-address bar start-stop]} (seesaw/group-by-id panel)]
                               (when (and (= "Custom" choice)
                                          (not (:creating @(seesaw/user-data panel)))
                                          (empty? (get-in @(seesaw/user-data panel) [:expressions :activation])))
@@ -1063,12 +876,12 @@
                                          (not (beat-carabiner/active?)))
                                 (carabiner/show-window @trigger-frame))
                               (cond
-                                (= "Clock" choice) (do (seesaw/hide! [note channel-label channel bar start-stop])
-                                                       (seesaw/show! [send start stop]))
-                                (= "Link" choice)  (do (seesaw/hide! [note channel-label channel send start stop])
-                                                       (seesaw/show! [bar start-stop]))
-                                :else              (do (seesaw/show! [note channel-label channel])
-                                                       (seesaw/hide! [send start stop bar start-stop])))))))
+                                (= "OSC" choice)  (do (seesaw/show! [osc-target osc-address])
+                                                      (seesaw/hide! [bar start-stop]))
+                                (= "Link" choice) (do (seesaw/hide! [osc-target osc-address])
+                                                      (seesaw/show! [bar start-stop]))
+                                :else             (seesaw/hide! [osc-target osc-address bar start-stop]))
+                              (seesaw/invoke-later (show-output-status panel))))))
 
      ;; If this trigger belongs to a show, record that fact.
      (when show (swap! (seesaw/user-data panel) assoc :show-file (:file show)))
@@ -1077,7 +890,7 @@
        (load-trigger-from-map panel m gear))
      (swap! (seesaw/user-data panel) dissoc :creating)
      (show-device-status panel)
-     (show-midi-status panel)
+     (show-output-status panel)
      (cache-value gear) ; Cache the initial values of the choice sections
      panel)))
 
@@ -1261,34 +1074,6 @@
                                  (check-for-parse-error))))
                   :name "Load from File"
                   :key "menu L")))
-
-(defn- midi-environment-changed
-  "Called when CoreMidi4J reports a change to the MIDI environment, so we can update the menu of
-  available MIDI outputs."
-  []
-  (seesaw/invoke-later  ; Need to move to the AWT event thread, since we interact with GUI objects
-   (try
-     (let [new-outputs (util/get-midi-outputs)
-           output-set  (set (map (fn [^MidiChoice choice] (.full_name choice)) new-outputs))]
-       ;; Remove any opened outputs that are no longer available in the MIDI environment
-       (swap! util/opened-outputs  #(apply dissoc % (clojure.set/difference (set (keys %)) output-set)))
-
-       (doseq [trigger (get-triggers)] ; Update the output menus in all trigger rows
-         (let [output-menu   (seesaw/select trigger [:#outputs])
-               old-selection (seesaw/selection output-menu)]
-           (seesaw/config! output-menu :model (concat new-outputs
-                                                      ;; Keep the old selection even if it is now missing.
-                                                      (when-not (output-set old-selection) [old-selection])
-                                                      ;; Allow deselection of a vanished output device
-                                                      ;; if there are now no devices available, so
-                                                      ;; tracks using custom expressions can still work.
-                                                      (when (and (some? old-selection) (empty? new-outputs)) [nil])))
-
-           ;; Keep our original selection chosen, even if it is now missing.
-           (seesaw/selection! output-menu old-selection))
-         (show-midi-status trigger)))
-     (catch Exception e
-       (timbre/error e "Problem responding to change in MIDI environment.")))))
 
 (defn- rebuild-all-device-status
   "Updates all player status descriptions to reflect the devices
@@ -1733,6 +1518,8 @@
                                                  @open-simulator-item
                                                  @player-status-action @load-track-action @load-settings-action
                                                  (seesaw/separator)
+                                                 (seesaw/action :handler (fn [_] (mtc-window/show-window))
+                                                                :name "MIDI Timecode Output")
                                                  @carabiner-action @overlay-server-action @nrepl-action]
                                          :id :network-menu)
                             (menus/build-help-menu)])))
@@ -1954,12 +1741,6 @@
         (rebuild-all-device-status)
         (seesaw/show! @trigger-frame))
       (do
-        ;; Request notifications when MIDI devices appear or vanish
-        (CoreMidiDeviceProvider/addNotificationListener
-         (reify uk.co.xfactorylibrarians.coremidi4j.CoreMidiNotification
-           (midiSystemUpdated [_this]
-             (midi-environment-changed))))
-
         ;; Open the trigger window
         (swap! theme-colors assoc :valid-status-color
                (if (prefs/dark-mode?) Color/CYAN Color/BLUE))

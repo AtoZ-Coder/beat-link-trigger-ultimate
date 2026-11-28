@@ -63,29 +63,22 @@
   {'trigger-comment {:code '(get-in trigger-data [:value :comment])
                      :doc "The descriptive comment about the trigger."}
 
-   'trigger-output {:code '((resolve 'beat-link-trigger.triggers/get-chosen-output) nil trigger-data)
-                    :doc "The MIDI output object chosen for this
-  trigger. May be <code>nil</code> if the output device cannot be
-  found in the current MIDI environment."}
-
    'trigger-message {:code '(get-in trigger-data [:value :message])
-                     :doc "The type of MIDI message the trigger is
-  configured to send; one of <code>\"Note\"</code>,
-  <code>\"CC\"</code>, <code>\"Clock\"</code>,
+                     :doc "The type of message the trigger is
+  configured to send; one of <code>\"OSC\"</code>,
   <code>\"Link\"</code>, or <code>\"Custom\"</code>."}
 
-   'trigger-note {:code
-                  '(get-in trigger-data [:value :note])
-                  :doc "The MIDI note or CC number the trigger is
-  configured to send."}
+   'trigger-osc-target {:code '(get-in trigger-data [:value :osc-target])
+                        :doc "The <code>host:port</code> the trigger
+  sends OSC to when its message type is OSC."}
 
-   'trigger-channel {:code '(get-in trigger-data [:value :channel])
-                     :doc "The MIDI channel on which the trigger is
-  configured to send."}
+   'trigger-osc-address {:code '(get-in trigger-data [:value :osc-address])
+                         :doc "The OSC address the trigger sends to
+  when its message type is OSC."}
 
    'trigger-enabled {:code '(get-in trigger-data [:value :enabled])
                      :doc "The conditions under which the trigger is
-  enabled to send MIDI; one of <code>\"Never\"</code>,
+  enabled to send messages; one of <code>\"Never\"</code>,
   <code>\"On-Air\"</code>, <code>\"Custom\"</code>, or
   <code>\"Always\"</code>."}
 

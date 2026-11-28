@@ -3,6 +3,7 @@
   managing online presence."
   (:require [beat-link-trigger.logs :as logs]
             [beat-link-trigger.menus :as menus]
+            [beat-link-trigger.mtc-window :as mtc-window]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.settings :as settings]
             [beat-link-trigger.triggers :as triggers]
@@ -35,7 +36,8 @@
   [_options]
   (seesaw/invoke-now
    (.setContextClassLoader (Thread/currentThread) @dynamic-class-loader)  ; This is getting reset somewhere.
-   (triggers/start)))
+   (triggers/start))
+  (mtc-window/restore-from-preferences))
 
 (defn start
   "Set up logging, set up our user interface look-and-feel, then make
