@@ -23,6 +23,8 @@ env:
   java_modules: java.base,java.desktop,java.management,java.naming,java.prefs,java.sql,jdk.javadoc,jdk.zipfs,jdk.unsupported
   release_tag: mac-test-build
   GH_TOKEN: ${{ github.token }}
+  # beat-link is a snapshot dependency, which lein refuses in a tagged build.
+  LEIN_SNAPSHOTS_IN_RELEASE: 'true'
 
 jobs:
   build_pkg:
