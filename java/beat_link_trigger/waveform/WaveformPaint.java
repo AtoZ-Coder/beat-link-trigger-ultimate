@@ -2,7 +2,12 @@ package beat_link_trigger.waveform;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.Paint;
 import java.awt.RenderingHints;
+import java.awt.TexturePaint;
+import java.awt.geom.Path2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.image.BufferedImage;
 import java.lang.reflect.Field;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -145,5 +150,65 @@ final class WaveformPaint {
             }
         }
         return best;
+    }
+
+    /**
+     * Soften a row of column heights with a small blur, so the outline reads as a smooth contour (like the
+     * CDJ-3000 display) instead of a jagged comb. Peaks are kept mostly intact by blending with the original.
+     */
+    static void smooth(float[] h, int n) {
+        if (n < 3) {
+            return;
+        }
+        float prev = h[0];
+        for (int i = 1; i < n - 1; i++) {
+            final float current = h[i];
+            final float blurred = prev * 0.25f + current * 0.5f + h[i + 1] * 0.25f;
+            h[i] = Math.max(blurred, current * 0.85f);
+            prev = current;
+        }
+    }
+
+    /**
+     * Build a texture that paints each device column of a filled shape in its own color, so one anti-aliased
+     * outline can still carry the per-column colors of an RGB waveform.
+     */
+    static Paint columnPaint(Color[] colors, int n, double left, double step) {
+        final BufferedImage strip = new BufferedImage(Math.max(1, n), 1, BufferedImage.TYPE_INT_ARGB);
+        for (int i = 0; i < n; i++) {
+            strip.setRGB(i, 0, colors[i] == null ? 0 : colors[i].getRGB());
+        }
+        return new TexturePaint(strip, new Rectangle2D.Double(left, 0, Math.max(1, n) * step, 1));
+    }
+
+    /**
+     * Fill the outline described by a row of column heights as one smooth, anti-aliased shape.
+     *
+     * @param h        the height of each device column, in user-space units
+     * @param n        how many columns are in use
+     * @param left     the x coordinate of the first column
+     * @param step     the width of a column
+     * @param base     the y coordinate the shape grows from
+     * @param mirrored if true the shape extends both up and down from {@code base}, otherwise only up
+     */
+    static void fillEnvelope(Graphics2D g, Paint paint, float[] h, int n, double left, double step, double base,
+                             boolean mirrored) {
+        if (n == 0) {
+            return;
+        }
+        final Path2D.Double path = new Path2D.Double(Path2D.WIND_NON_ZERO, n * 2 + 4);
+        path.moveTo(left, base);
+        for (int i = 0; i < n; i++) {
+            path.lineTo(left + (i + 0.5) * step, base - h[i]);
+        }
+        path.lineTo(left + n * step, base);
+        if (mirrored) {
+            for (int i = n - 1; i >= 0; i--) {
+                path.lineTo(left + (i + 0.5) * step, base + h[i]);
+            }
+        }
+        path.closePath();
+        g.setPaint(paint);
+        g.fill(path);
     }
 }

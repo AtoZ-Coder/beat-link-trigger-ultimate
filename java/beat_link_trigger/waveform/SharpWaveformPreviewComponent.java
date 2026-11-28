@@ -16,7 +16,6 @@ import org.slf4j.LoggerFactory;
 
 import java.awt.*;
 import java.awt.geom.Path2D;
-import java.awt.geom.Rectangle2D;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -216,49 +215,53 @@ public class SharpWaveformPreviewComponent extends WaveformPreviewComponent {
         final double unit = (double) height / Math.max(1, dataMaxHeight);
         final double bottom = WAVEFORM_TOP + height;
         final double perPixel = (double) s.back.length / width;
-        final double left = Math.max(clip.x, WAVEFORM_MARGIN);
-        final double right = Math.min(clip.x + clip.width, WAVEFORM_MARGIN + width);
-        final Rectangle2D.Double column = new Rectangle2D.Double();
-        final Object oldAntialias = g.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
+        final double left = Math.max(clip.x - 2, WAVEFORM_MARGIN);
+        final double right = Math.min(clip.x + clip.width + 2, WAVEFORM_MARGIN + width);
+        final int n = Math.max(0, (int) Math.ceil((right - left) / step));
+        final boolean threeBand = s.style == WaveformStyle.THREE_BAND;
+        final float[] back = new float[n];
+        final float[] front = (s.front != null) ? new float[n] : null;
+        final float[] low = threeBand ? new float[n] : null;
+        final Color[] backColors = threeBand ? null : new Color[n];
+        final Color[] frontColors = (!threeBand && s.front != null) ? new Color[n] : null;
 
-        for (double x = left; x < right; x += step) {
+        for (int i = 0; i < n; i++) {
+            final double x = left + i * step;
             final double start = (x - WAVEFORM_MARGIN) * perPixel;
             final double end = (x + step - WAVEFORM_MARGIN) * perPixel;
-            if (s.style == WaveformStyle.THREE_BAND) {
-                bar(g, column, x, step, bottom, height, WaveformPaint.peak(s.back, start, end) * unit, ThreeBandLayer.HIGH.color);
-                bar(g, column, x, step, bottom, height, WaveformPaint.peak(s.front, start, end) * unit, ThreeBandLayer.MID.color);
-                bar(g, column, x, step, bottom, height, WaveformPaint.peak(s.low, start, end) * unit, ThreeBandLayer.LOW.color);
+            back[i] = (float) Math.min(height, WaveformPaint.peak(s.back, start, end) * unit);
+            if (front != null) {
+                front[i] = (float) Math.min(height, WaveformPaint.peak(s.front, start, end) * unit);
+            }
+            if (threeBand) {
+                low[i] = (float) Math.min(height, WaveformPaint.peak(s.low, start, end) * unit);
             } else {
-                final int backIndex = WaveformPaint.peakIndex(s.back, start, end);
-                if (backIndex >= 0) {
-                    bar(g, column, x, step, bottom, height, WaveformPaint.peak(s.back, start, end) * unit,
-                            s.backColor[backIndex]);
-                }
-                if (s.front != null) {
-                    final int frontIndex = WaveformPaint.peakIndex(s.front, start, end);
-                    if (frontIndex >= 0) {
-                        bar(g, column, x, step, bottom, height, WaveformPaint.peak(s.front, start, end) * unit,
-                                s.frontColor[frontIndex]);
-                    }
+                final int b = WaveformPaint.peakIndex(s.back, start, end);
+                backColors[i] = (b >= 0) ? s.backColor[b] : null;
+                if (frontColors != null) {
+                    final int f = WaveformPaint.peakIndex(s.front, start, end);
+                    frontColors[i] = (f >= 0) ? s.frontColor[f] : null;
                 }
             }
         }
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, oldAntialias);
-    }
 
-    private static void bar(Graphics2D g, Rectangle2D.Double column, double x, double width, double bottom,
-                            int maxHeight, double h, Color color) {
-        if (h <= 0) {
-            return;
+        WaveformPaint.smooth(back, n);
+        if (front != null) {
+            WaveformPaint.smooth(front, n);
         }
-        h = Math.round(Math.min(h, maxHeight) / width) * width;  // Snap to whole device pixels.
-        if (h <= 0) {
-            return;
+        if (threeBand) {
+            WaveformPaint.smooth(low, n);
+            WaveformPaint.fillEnvelope(g, ThreeBandLayer.HIGH.color, back, n, left, step, bottom, false);
+            WaveformPaint.fillEnvelope(g, ThreeBandLayer.MID.color, front, n, left, step, bottom, false);
+            WaveformPaint.fillEnvelope(g, ThreeBandLayer.LOW.color, low, n, left, step, bottom, false);
+        } else {
+            WaveformPaint.fillEnvelope(g, WaveformPaint.columnPaint(backColors, n, left, step), back, n, left, step,
+                    bottom, false);
+            if (front != null) {
+                WaveformPaint.fillEnvelope(g, WaveformPaint.columnPaint(frontColors, n, left, step), front, n, left,
+                        step, bottom, false);
+            }
         }
-        g.setColor(color);
-        column.setRect(x, bottom - h, width, h);
-        g.fill(column);
     }
 
     private void paintProgressBar(Graphics2D g, Rectangle clip, int playedX, Color indicator) {

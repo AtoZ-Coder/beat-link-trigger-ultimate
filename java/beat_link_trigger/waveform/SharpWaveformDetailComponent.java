@@ -306,58 +306,48 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
 
     private void paintWave(Graphics2D g, Rectangle clip, Samples s, int scale, boolean autoScroll, long playHalfFrame,
                            int axis, int maxHeight) {
-        final double density = WaveformPaint.deviceScale(g);
-        final double step = 1.0 / density;
+        final double step = 1.0 / WaveformPaint.deviceScale(g);
         final double unit = maxHeight / 31.0;  // The waveform data uses 31 as full height.
-        // Each column is exactly one device pixel wide and its height is snapped to whole device pixels, so the
-        // columns can be filled without anti-aliasing: crisp and fast enough for several players at once.
-        final Object oldAntialias = g.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
-        final double left = clip.x;
-        final double right = clip.x + clip.width;
-        final Rectangle2D.Double column = new Rectangle2D.Double();
+        // Start a little outside the dirty area so the smoothed outline joins up seamlessly with its neighbours.
+        final double left = Math.floor(clip.x) - 2;
+        final int n = (int) Math.ceil((clip.width + 4) / step);
         final int frames = s.height.length;
+        final boolean threeBand = s.style == WaveformStyle.THREE_BAND;
+        final float[] low = new float[n];
+        final float[] mid = threeBand ? new float[n] : null;
+        final float[] high = threeBand ? new float[n] : null;
+        final Color[] colors = threeBand ? null : new Color[n];
 
-        for (double x = left; x < right; x += step) {
+        for (int i = 0; i < n; i++) {
+            final double x = left + i * step;
             final double start = segmentForX(x, scale, autoScroll, playHalfFrame);
             final double end = segmentForX(x + step, scale, autoScroll, playHalfFrame);
             if (end <= 0 || start >= frames) {
                 continue;
             }
-            if (s.style == WaveformStyle.THREE_BAND) {
-                final double low = Math.min(maxHeight, WaveformPaint.peak(s.height, start, end) * unit);
-                final double mid = Math.min(maxHeight, WaveformPaint.peak(s.mid, start, end) * unit);
-                final double high = Math.min(maxHeight, WaveformPaint.peak(s.high, start, end) * unit);
-                if (low > mid) {
-                    fillColumn(g, column, x, step, axis, low, ThreeBandLayer.LOW.color);
-                    fillColumn(g, column, x, step, axis, mid, ThreeBandLayer.LOW_AND_MIO.color);
-                } else {
-                    if (low != mid) {
-                        fillColumn(g, column, x, step, axis, mid, ThreeBandLayer.MID.color);
-                    }
-                    fillColumn(g, column, x, step, axis, low, ThreeBandLayer.LOW_AND_MIO.color);
-                }
-                fillColumn(g, column, x, step, axis, high, ThreeBandLayer.HIGH.color);
+            low[i] = (float) Math.min(maxHeight, WaveformPaint.peak(s.height, start, end) * unit);
+            if (threeBand) {
+                mid[i] = (float) Math.min(maxHeight, WaveformPaint.peak(s.mid, start, end) * unit);
+                high[i] = (float) Math.min(maxHeight, WaveformPaint.peak(s.high, start, end) * unit);
             } else {
-                final double h = Math.min(maxHeight, WaveformPaint.peak(s.height, start, end) * unit);
                 final int index = WaveformPaint.peakIndex(s.height, start, end);
-                if (index >= 0) {
-                    fillColumn(g, column, x, step, axis, h, s.color[index]);
-                }
+                colors[i] = (index >= 0) ? s.color[index] : null;
             }
         }
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, oldAntialias);
-    }
 
-    private static void fillColumn(Graphics2D g, Rectangle2D.Double column, double x, double width, int axis,
-                                   double halfHeight, Color color) {
-        halfHeight = Math.round(halfHeight / width) * width;  // Snap to whole device pixels.
-        if (halfHeight <= 0) {
-            return;
+        if (threeBand) {
+            // Layered like the CDJ-3000 three-band view: lows at the back, mids over them, highs in front.
+            WaveformPaint.smooth(low, n);
+            WaveformPaint.smooth(mid, n);
+            WaveformPaint.smooth(high, n);
+            WaveformPaint.fillEnvelope(g, ThreeBandLayer.LOW.color, low, n, left, step, axis, true);
+            WaveformPaint.fillEnvelope(g, ThreeBandLayer.MID.color, mid, n, left, step, axis, true);
+            WaveformPaint.fillEnvelope(g, ThreeBandLayer.HIGH.color, high, n, left, step, axis, true);
+        } else {
+            WaveformPaint.smooth(low, n);
+            WaveformPaint.fillEnvelope(g, WaveformPaint.columnPaint(colors, n, left, step), low, n, left, step,
+                    axis, true);
         }
-        g.setColor(color);
-        column.setRect(x, axis - halfHeight, width, halfHeight * 2);
-        g.fill(column);
     }
 
     private void paintBeatTicks(Graphics2D g, Rectangle clip, BeatGrid beatGrid, int scale, int axis, int maxHeight,
