@@ -36,6 +36,9 @@ jobs:
     - name: Install dependencies
       run: lein -U deps
 
+    - name: Install antora for building the embedded user guide
+      run: npm install
+
     - name: Compile every namespace (reflection and compile errors)
       run: xvfb-run -a lein check
 
