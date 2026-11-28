@@ -174,8 +174,3 @@
 
      (compare-and-set! checking false true)
      (future (run-check parent)))))
-
-(def check-action
-  "Menu action that checks for a newer build when the user asks."
-  (seesaw/action :handler (fn [_] (check-for-updates))
-                 :name "Check for Updates..."))

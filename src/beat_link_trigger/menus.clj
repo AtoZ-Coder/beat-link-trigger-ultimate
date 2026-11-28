@@ -4,7 +4,6 @@
   (:require [beat-link-trigger.about :as about]
             [beat-link-trigger.help :as help]
             [beat-link-trigger.logs :as logs]
-            [beat-link-trigger.updater :as updater]
             [beat-link-trigger.util :as util]
             [clojure.java.browse]
             [clojure.string]
@@ -230,6 +229,14 @@
                                ;; Web and email items were removed so the menu works on an offline show network.
                                logs/logs-action
                                (seesaw/separator)
-                               ;; Only goes online when picked; see beat-link-trigger.updater.
-                               updater/check-action])
+                               ;; Only goes online when picked. Loaded lazily so a problem in the
+                               ;; updater can never stop the app from starting.
+                               (seesaw/action :name "Check for Updates..."
+                                              :handler (fn [_]
+                                                         (try
+                                                           ((requiring-resolve 'beat-link-trigger.updater/check-for-updates))
+                                                           (catch Throwable t
+                                                             (timbre/error t "Update checker unavailable.")
+                                                             (seesaw/alert "Check for Updates is not available in this build."
+                                                                           :title "Check for Updates" :type :error)))))])
                :id :help-menu))
