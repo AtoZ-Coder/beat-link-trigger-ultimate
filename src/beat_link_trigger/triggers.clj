@@ -1297,27 +1297,13 @@
                  :tip (get-in editors/global-trigger-editors [kind :tip])
                  :icon (prefs/gear-icon (seq (get-in @trigger-prefs [:expressions kind])))))
 
-(defonce ^{:private true
-           :doc "Set when Player Status was asked for while offline, so it opens once we are online."}
-  player-status-pending
-  (atom false))
-
 (defn- show-player-status-handler
   "Try to show the player status window, giving the user appropriate
   feedback if the current environment is not appropriate, or even not
   ideal. A Seesaw event handler, but we ignore the event argument."
   [_]
-  (if (.isRunning virtual-cdj)
-    (players/show-window @trigger-frame expression-globals)
-    ;; Building the player rows while offline makes the waveform components start the
-    ;; VirtualCdj on the Swing thread, which freezes the whole interface. So wait until
-    ;; we are online, then open the window.
-    (do
-      (reset! player-status-pending true)
-      (seesaw/alert @trigger-frame
-                    (str "<html>No players found yet.<br>"
-                         "Player Status opens by itself as soon as a player appears.")
-                    :title "Player Status" :type :info))))
+  ;; The window stays open while players are offline, showing that we are looking for them.
+  (players/show-window @trigger-frame expression-globals))
 
 (defonce ^{:private true
            :doc "The menu action which opens the Player Status window."}
@@ -1342,16 +1328,14 @@
   (get (prefs/get-preferences) :player-status-on-launch? true))
 
 (defn show-player-status
-  "Show the player status window, or if we are not online yet, arrange
-  for it to open as soon as we are (without a dialog, since this is
-  used at launch). Ensures the use of the Event Dispatch Thread so that
-  UI elements can be created safely, and does nothing if called before
+  "Try to show the player status window, giving the user appropriate
+  feedback if the current environment is not appropriate, or even not
+  ideal. Ensures the use of the Event Dispatch Thread so that UI
+  elements can be created safely, and does nothing if called before
   the Triggers window has been created."
   []
   (when @trigger-frame
-    (if (.isRunning virtual-cdj)
-      (seesaw/invoke-later (players/show-window @trigger-frame expression-globals))
-      (reset! player-status-pending true))))
+    (seesaw/invoke-later (show-player-status-handler nil))))
 
 (defonce ^{:private true
            :doc "The menu action which opens the Playlist Writer window."}
@@ -1756,9 +1740,7 @@
          (settings/run-online-actions @trigger-frame expression-globals)
          (catch Throwable t
            (problems/record! "Problem running the Came Online actions from Settings" t))))
-      (reset! connection/state :online)
-      (when (compare-and-set! player-status-pending true false)
-        (seesaw/invoke-later (players/show-window @trigger-frame expression-globals))))
+      (reset! connection/state :online))
     (util/online?)))
 
 (defn start
