@@ -12,7 +12,6 @@
             [beat-link-trigger.overlay :as overlay]
             [beat-link-trigger.track-loader :as track-loader]
             [beat-link-trigger.settings :as settings]
-            [beat-link-trigger.settings-loader :as settings-loader]
             [beat-link-trigger.simulator :as sim]
             [beat-link-trigger.show :as show]
             [beat-link-trigger.show-util :as show-util]
@@ -1149,18 +1148,6 @@
                         :name "nREPL: Clojure IDE Connection")))
 
 (defonce ^{:private true
-           :doc "The menu action which opens the Load Track window."}
-  load-track-action
-  (delay (seesaw/action :handler (fn [_] (track-loader/show-dialog))
-                        :name "Load Track on Player" :enabled? false)))
-
-(defonce ^{:private true
-           :doc "The menu action which opens the Load Settings window."}
-  load-settings-action
-  (delay (seesaw/action :handler (fn [_] (settings-loader/show-dialog))
-                        :name "Load Settings on Player" :enabled? false)))
-
-(defonce ^{:private true
            :doc     "The menu action which empties the Trigger list."}
   clear-triggers-action
   (delay
@@ -1762,7 +1749,7 @@
                                          :items [online-item real-item
                                                  (seesaw/separator)
                                                  @open-simulator-item
-                                                 @player-status-action @load-track-action @load-settings-action
+                                                 @player-status-action
                                                  (seesaw/separator)
                                                  @carabiner-action @overlay-server-action @nrepl-action]
                                          :id :network-menu)
@@ -1851,7 +1838,7 @@
   []
   (seesaw/invoke-soon
    (try
-     (seesaw/config! [@playlist-writer-action @load-track-action @load-settings-action @player-status-action]
+     (seesaw/config! [@playlist-writer-action @player-status-action]
                      :enabled? (util/online?))
      (.setText (online-menu-item) (online-menu-name))
      (if (util/online?)
