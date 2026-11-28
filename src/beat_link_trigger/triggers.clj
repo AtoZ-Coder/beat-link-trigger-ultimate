@@ -6,6 +6,7 @@
             [beat-link-trigger.editors :as editors]
             [beat-link-trigger.expressions :as expressions]
             [beat-link-trigger.help :as help]
+            [beat-link-trigger.lanes :as lanes]
             [beat-link-trigger.logs :as logs]
             [beat-link-trigger.menus :as menus]
             [beat-link-trigger.nrepl :as nrepl]
@@ -1355,28 +1356,42 @@
     (catch Throwable t
       (timbre/error t "Problem setting metadata passive mode"))))
 
+(def ^:private update-status-label!
+  "Coalesces status label redraws, so a burst of status packets from
+  several players produces at most one pending redraw per trigger
+  instead of one per packet."
+  (lanes/coalescing-updater (fn [f] (seesaw/invoke-later (f)))))
+
 (defonce ^{:private true
            :doc "Responds to player status packets and updates the
-  state of any triggers watching them."}
+  state of any triggers watching them. Each trigger is handled on its
+  own, so a problem with one cannot stop the others from seeing the
+  packet."}
   status-listener
   (reify DeviceUpdateListener
     (received [_this status]
-      (try
-        (doseq [trigger (get-triggers)]
-          (let [selection (get-in @(seesaw/user-data trigger) [:value :players])]
-            (when (and (instance? CdjStatus status) (matching-player-number? status trigger selection))
-              (let [^CdjStatus status status]
-                (when-not (neg? (:number selection))
-                  (run-custom-enabled status trigger)) ; This was already done if Any Player is the selection
-                (update-player-state trigger (.isPlaying status) (.isOnAir status) status)
-                (seesaw/invoke-later
-                 (let [status-label (seesaw/select trigger [:#status])
-                       track-description (:track-description @(:locals @(seesaw/user-data trigger)))
-                       metadata-summary (:metadata-summary @(:locals @(seesaw/user-data trigger)))]
-                   (seesaw/config! status-label :foreground (:valid-status-color @theme-colors))
-                   (seesaw/value! status-label (build-status-label status track-description metadata-summary))))))))
-        (catch Exception e
-          (timbre/error e "Problem responding to Player status packet."))))))
+      (when (instance? CdjStatus status)
+        (let [^CdjStatus status status]
+          (doseq [trigger (get-triggers)]
+            (try
+              (let [selection (get-in @(seesaw/user-data trigger) [:value :players])]
+                (when (matching-player-number? status trigger selection)
+                  (when-not (neg? (:number selection))
+                    (run-custom-enabled status trigger)) ; This was already done if Any Player is the selection
+                  (update-player-state trigger (.isPlaying status) (.isOnAir status) status)
+                  (update-status-label!
+                   trigger
+                   (fn []
+                     (try
+                       (let [status-label      (seesaw/select trigger [:#status])
+                             track-description (:track-description @(:locals @(seesaw/user-data trigger)))
+                             metadata-summary  (:metadata-summary @(:locals @(seesaw/user-data trigger)))]
+                         (seesaw/config! status-label :foreground (:valid-status-color @theme-colors))
+                         (seesaw/value! status-label (build-status-label status track-description metadata-summary)))
+                       (catch Throwable t
+                         (timbre/error t "Problem updating trigger status label")))))))
+              (catch Throwable t
+                (timbre/error t "Problem responding to Player status packet for a trigger.")))))))))
 
 (defonce ^{:private true
            :doc     "Responds to beat packets and runs any registered beat
@@ -1385,8 +1400,8 @@
   beat-listener
   (reify BeatListener
     (newBeat [_this beat]
-      (try
-        (doseq [trigger (get-triggers)]
+      (doseq [trigger (get-triggers)]
+        (try
           (let [data      @(seesaw/user-data trigger)
                 value     (:value data)
                 selection (:players value)]
@@ -1398,12 +1413,18 @@
                                       (:master simulator))))
                            (and (neg? (:number selection))  ; For Any Player, make sure beat's from the tracked player.
                                 (= (get-in data [:last-match 1]) (.getDeviceNumber beat)))))
-              (run-trigger-function trigger :beat beat false)
+              ;; Timing-critical alignment happens right here, before any user code runs.
               (when (and (:tripped data) (= "Link" (:message value)) (carabiner/sync-triggers?))
                 (carabiner/beat-at-time (long (/ (.getTimestamp beat) 1000))
-                                        (when (:bar value) (.getBeatWithinBar beat)))))))
-        (catch Exception e
-          (timbre/error e "Problem responding to beat packet."))))))
+                                        (when (:bar value) (.getBeatWithinBar beat))))
+              ;; The user's Beat expression runs on the trigger's own lane, so a slow one
+              ;; cannot delay beat delivery to other triggers.
+              (when (get-in data [:expression-fns :beat])
+                (when-not (lanes/submit! (lanes/lane-for trigger) #(run-trigger-function trigger :beat beat false))
+                  (problems/record! (str "Beat expression of " (editors/triggers-editor-title :beat trigger false)
+                                         " is falling behind, skipped a beat."))))))
+          (catch Throwable t
+            (timbre/error t "Problem responding to beat packet for a trigger.")))))))
 
 (def ^Long offline-cooldown-ms
   "The amount of time to wait for things to stabilize after starting the
