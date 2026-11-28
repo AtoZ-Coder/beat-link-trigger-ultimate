@@ -1,0 +1,165 @@
+name: Mac test build (unsigned .pkg)
+
+# Builds an unsigned Apple Silicon macOS installer for testing. It needs no
+# signing secrets. It runs only when asked: push to the build/mac branch, or
+# start it from the Actions tab once this file is on main.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'build/mac'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mac-test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  app_name: Beat Link Trigger Ultimate
+  app_version: 8.1.0
+  app_identifier: org.atozcoder.beat-link-trigger-ultimate
+  java_modules: java.base,java.desktop,java.management,java.naming,java.prefs,java.sql,jdk.javadoc,jdk.zipfs,jdk.unsupported,java.net.http,jdk.crypto.ec
+  release_tag: mac-test-build
+  GH_TOKEN: ${{ github.token }}
+  # beat-link is a snapshot dependency, which lein refuses in a tagged build.
+  LEIN_SNAPSHOTS_IN_RELEASE: 'true'
+
+jobs:
+  build_pkg:
+    name: Build ${{ matrix.label }} .pkg
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            label: Apple-Silicon
+
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    # lein-v reads the version from a git tag. This fork has no tags, so make
+    # a local one (never pushed) for the build to use.
+    - name: Give lein-v a version tag
+      run: |
+        if [ -z "$(git tag --list 'v*')" ]; then
+          git tag "v${app_version}-SNAPSHOT"
+        fi
+        echo "short_sha=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
+
+    - name: Prepare Java
+      uses: actions/setup-java@v4
+      with:
+        java-version: '21'
+        distribution: 'corretto'
+
+    - name: Prepare Node (for the embedded user guide)
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Install Leiningen
+      uses: DeLaGuardo/setup-clojure@13.2
+      with:
+        lein: 2.11.2
+
+    - name: Cache Leiningen dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.m2/repository
+        key: ${{ runner.os }}-${{ runner.arch }}-lein-${{ hashFiles('**/project.clj') }}
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-lein-
+
+    - name: Install dependencies
+      run: |
+        npm ci
+        lein -U deps
+
+    - name: Build uberjar
+      run: |
+        # Record which commit this is, for Help > Check for Updates.
+        echo "{:commit \"${short_sha}\" :built \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > resources/beat_link_trigger/build.edn
+        lein uberjar
+        mkdir -p Input
+        cp target/beat-link-trigger.jar Input/beat-link-trigger.jar
+
+    - name: Check the bundled runtime has every Java module the app needs
+      timeout-minutes: 5
+      run: |
+        jlink --add-modules "$java_modules" --output smoke-rt --no-header-files --no-man-pages
+        nss=$(find src -name '*.clj' | sed -e 's#^src/##' -e 's#\.clj$##' -e 's#/#.#g' -e 's#_#-#g' | tr '\n' ' ')
+        smoke-rt/bin/java -Djava.awt.headless=true -cp Input/beat-link-trigger.jar clojure.main -e "
+          (doseq [n '[$nss]]
+            (try (require n)
+              (catch Throwable t
+                (let [msg (str t \" \" (some-> t .getCause))]
+                  (println \"load\" n \"->\" msg)))))
+          (println \"smoke check done\")
+          (System/exit 0)" 2>&1 | tee smoke.log
+        if grep -E "NoClassDefFoundError: (java|javax|jdk|sun)/|ClassNotFoundException: (java|javax|jdk|sun)\." smoke.log; then
+          echo "::error::A Java module is missing from java_modules"
+          exit 1
+        fi
+
+    - name: Launch the app and check its window opens and stays responsive
+      timeout-minutes: 4
+      run: |
+        smoke-rt/bin/java -cp Input/beat-link-trigger.jar clojure.main -e "
+          (require 'beat-link-trigger.core)
+          (future (beat-link-trigger.core/start {}))
+          (Thread/sleep 25000)
+          (let [p (promise)]
+            (javax.swing.SwingUtilities/invokeLater #(deliver p :ok))
+            (when-not (= :ok (deref p 5000 nil))
+              (println \"LAUNCH-CHECK: interface thread is stuck\") (System/exit 2)))
+          (let [shown (for [w (java.awt.Window/getWindows)
+                            :when (and (instance? java.awt.Frame w) (.isVisible w))]
+                        (.getTitle w))]
+            (println \"LAUNCH-CHECK: visible windows\" (vec shown))
+            (System/exit (if (some #{\"Beat Link Trigger Ultimate\"} shown) 0 3)))" 2>&1 | tee launch.log
+        status=${PIPESTATUS[0]}
+        if grep -h " ERROR " "$TMPDIR"/blt_logs*/blt.log 2>/dev/null; then
+          echo "::warning::The app logged errors while starting, see above"
+        fi
+        exit $status
+
+    - name: Build unsigned .pkg with jpackage
+      run: |
+        jpackage --type pkg --name "$app_name" --input Input --main-jar beat-link-trigger.jar \
+                 --add-modules "$java_modules" --java-options "-XX:+UseZGC" \
+                 --icon .github/resources/BeatLink.icns \
+                 --description "Show monitoring and OSC for Pioneer DJ Link players" \
+                 --vendor "AtoZ-Coder" --copyright "Based on Beat Link Trigger by Deep Symmetry, LLC" \
+                 --mac-package-identifier "$app_identifier" --app-version "$app_version" \
+                 --dest dist
+        pkg_name="Beat-Link-Trigger-Ultimate-${short_sha}-${{ matrix.label }}.pkg"
+        mv dist/*.pkg "dist/$pkg_name"
+        echo "pkg_name=$pkg_name" >> $GITHUB_ENV
+        ls -l dist
+
+    - name: Upload .pkg as a workflow artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ env.pkg_name }}
+        path: dist/${{ env.pkg_name }}
+        retention-days: 30
+
+    - name: Attach .pkg to the "mac-test-build" prerelease
+      run: |
+        notes="Unsigned test build from branch ${GITHUB_REF_NAME}, commit ${short_sha}. macOS blocks unsigned installers the first time: open System Settings, Privacy & Security, and click Open Anyway (or run: xattr -d com.apple.quarantine <file>.pkg)."
+        if ! gh release view "$release_tag" >/dev/null 2>&1; then
+          gh release create "$release_tag" --prerelease --target "$GITHUB_SHA" \
+             --title "Mac test build" --notes "$notes" || true
+        fi
+        gh release edit "$release_tag" --prerelease --notes "$notes"
+        # Drop older builds of this architecture, then upload the new one.
+        for old in $(gh release view "$release_tag" --json assets -q '.assets[].name' | grep -- "-${{ matrix.label }}.pkg$" || true); do
+          gh release delete-asset "$release_tag" "$old" -y
+        done
+        gh release upload "$release_tag" "dist/$pkg_name" --clobber

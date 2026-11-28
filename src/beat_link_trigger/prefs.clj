@@ -3,6 +3,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.set :as set]
+            [beat-link-trigger.palette :as palette]
             [beat-link-trigger.util :as util]
             [fipp.edn :as fipp]
             [inspector-jay.gui.gui :as inspector-gui]
@@ -141,7 +142,8 @@
 (def ui-names
   "A map from the keywords by which we identify supported user
   interface themes to their descriptive names."
-  {:flatlaf-default "FlatLaf Default"
+  {:ultimate        "Ultimate (OLED black)"
+   :flatlaf-default "FlatLaf Default"
    :flatlaf-darcula "FlatLaf IntelliJ / Darcula"
    :flatlaf-macos   "FlatLaf macOS"
    :custom          "Custom"})
@@ -276,7 +278,15 @@
   ([dark?]
    (set-ui-theme dark? (get-preferences)))
   ([dark? preferences]
-   (let [theme (case [(:ui-theme preferences :flatlaf-darcula) dark?]
+   (let [ui-theme (:ui-theme preferences :ultimate)
+         _        (com.formdev.flatlaf.FlatLaf/setGlobalExtraDefaults
+                   (case [ui-theme dark?]
+                     [:ultimate true]  palette/oled-dark-defaults
+                     [:ultimate false] palette/light-defaults
+                     nil))
+         theme (case [ui-theme dark?]
+                 [:ultimate false]        (com.formdev.flatlaf.FlatLightLaf.)
+                 [:ultimate true]         (com.formdev.flatlaf.FlatDarkLaf.)
                  [:flatlaf-default false] (com.formdev.flatlaf.FlatLightLaf.)
                  [:flatlaf-default true]  (com.formdev.flatlaf.FlatDarkLaf.)
                  [:flatlaf-darcula false] (com.formdev.flatlaf.FlatIntelliJLaf.)

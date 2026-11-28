@@ -6,6 +6,24 @@ This change log follows the conventions of
 
 ## [Unreleased][unreleased]
 
+### Beat Link Trigger Ultimate
+
+This fork of Beat Link Trigger focuses on live show monitoring and basic OSC input/output.
+
+- Runs fully offline on the show network. Help items that needed the web or email were removed.
+- Never sends commands to the players: removed Load Track on Player, Load Settings on Player, Fader Start, Carabiner Full sync mode, and Sync/Master control.
+- Stays open when every player drops off, shows "Players offline" in a new status bar, and reconnects automatically.
+- Problems no longer open modal dialogs during a show. The status bar counts them and opens the logs folder.
+- Triggers send OSC (host:port plus /address, 1 on activation, 0 on deactivation) instead of MIDI Note, CC, or Clock. Older saved MIDI triggers load as OSC triggers.
+- New MIDI Timecode Output window (Network menu) sends MTC that follows the active player or a chosen player.
+- Removed show files, cues, phrase triggers, and the expressions report.
+- Smoother, CDJ-3000 style waveform drawing.
+- One slow trigger expression no longer delays the others, and Player Status redraws are coalesced.
+- The user guide and README were rewritten for this scope. Pages for removed features are gone.
+- New app icon (three-band waveform with playhead), used for the macOS and Windows installers and for app windows.
+- Simulate > Activation and Deactivation now work for OSC triggers without expressions.
+- New default "Ultimate (OLED black)" theme: pure black backgrounds and accent colors taken from the icon (blue, green, amber, red) across the Triggers window, status bar, Player Status, MIDI Timecode window and code editor.
+
 ### Added
 
 - The Beat Link library now supports getting metadata for Beatport Link Streaming tracks. If you are using other streaming services, you can help us add support by capturing the byte values that are sent in CDJ status packets, please contact us on [Zulip](https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger)!

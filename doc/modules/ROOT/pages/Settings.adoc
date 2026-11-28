@@ -22,10 +22,14 @@ You can choose the basic theme using the first menu, menu:User Interface Theme[]
 
 === User Interface Themes
 
-There are four theme choices available, which (combined with light and dark mode) provide access to the six https://www.formdev.com/flatlaf/themes/[FlatLaf Core Themes], and allow you to configure and use your own custom light or dark mode theme.
-The best way to understand them is to try them and see which you like, but here are brief descriptions:
+There are five theme choices available, which (combined with light and dark mode) provide access to the six https://www.formdev.com/flatlaf/themes/[FlatLaf Core Themes] plus the Ultimate theme, and allow you to configure and use your own custom light or dark mode theme.
 
-FlatLaf IntelliJ / Darcula:: Darcula (the theme that is used when in dark mode) is closest to the feel of the original Beat Link Trigger interface, so this option is chosen when you first start using version 8 of BLT.
+Ultimate (OLED black):: The default. In dark mode, every background is pure black, so OLED screens switch those pixels off: less glow in a dark booth, lower power, and no burn-in from bright static panels.
+Accents follow the app icon: signal blue for selection and track status, green for playing and sending, amber for tempo master and reconnecting, red for problems.
+The code editor and Player Status window use black backgrounds too.
+In light mode it is FlatLaf Light with the icon's blue as accent.
+
+FlatLaf IntelliJ / Darcula:: Darcula (the theme that is used when in dark mode) is closest to the feel of the original Beat Link Trigger interface.
 In light mode, the interface is similar to the IntelliJ IDEA development environment, which Deep Symmetry uses for Java code.
 
 FlatLaf Default:: This is what the designers of the FlatLaf package chose as their standard option.
@@ -64,7 +68,7 @@ It offers three choices:
 Light:: Backgrounds that are close to white, with darker text, like the pages of a book or this user guide.
 
 Dark:: Backgrounds that are close to black, with lighter text.
-When you first start using version 8 of BLT this mode is chosen, because it is similar to the interface offered by earlier versions, and most show production software uses interfaces like this.
+This is the default, because it is easier on the eyes in a dark venue.
 
 System:: Will choose Light or Dark based on the overall setting of your operating system.
 This includes automatically switching between light and dark depending on the time of day, if your OS offers this feature.
@@ -79,8 +83,9 @@ image::PlayerStatus3band.png[Player Status window showing three-band waveforms,6
 
 You can also use the older monochrome blue waveforms (this was previously possible using a xref:Expressions_TriggerGlobal.adoc#global-setup-expression[Global Setup Expression], but it is now exposed in the Settings window).
 
+All styles are drawn with smooth, anti-aliased shapes in the style of the CDJ-3000, so they stay sharp when windows are resized or zoomed.
+
 If your preferred waveform style is not available for a track because rekordbox did not export it, then the best available waveform will be displayed instead.
-When tracks are imported into shows, the waveform style that is in effect at that time will determine how the track looks in the show.
 
 == Actions Going Online
 

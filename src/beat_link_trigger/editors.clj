@@ -4,6 +4,7 @@
   (:require [beat-link-trigger.expressions :as expressions]
             [beat-link-trigger.help :as help]
             [beat-link-trigger.menus :as menus]
+            [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.sim-data :as sim-data]
             [beat-link-trigger.util :as util]
@@ -312,6 +313,10 @@
                  dark  (with-open [s (clojure.java.io/input-stream
                                       (clojure.java.io/resource "org/fife/ui/rsyntaxtextarea/themes/dark.xml"))]
                          (org.fife.ui.rsyntaxtextarea.Theme/load s))]
+             ;; Match the true-black Ultimate theme, so OLED screens stay dark behind code too.
+             (set! (.-bgColor dark) palette/black)
+             (set! (.-gutterBackgroundColor dark) palette/black)
+             (set! (.-currentLineHighlight dark) palette/surface)
              {false light
               true  dark}))))
 
