@@ -1,6 +1,6 @@
 name: Mac test build (unsigned .pkg)
 
-# Builds an unsigned macOS installer for testing. It needs no signing
+# Builds an unsigned Apple Silicon macOS installer for testing. It needs no signing
 # secrets. Run it by hand from the Actions tab, or push to a test branch.
 on:
   workflow_dispatch:
@@ -36,8 +36,6 @@ jobs:
         include:
           - runner: macos-latest
             label: Apple-Silicon
-          - runner: macos-15-intel
-            label: Intel
 
     steps:
     - name: Check out code
