@@ -12,10 +12,14 @@
            :doc "The temporary directory into which we will log."}
   log-path (atom (fs/temp-dir "blt_logs")))
 
+(defn open-logs-folder
+  "Opens the folder that holds our log files in the system file browser."
+  []
+  (.open (java.awt.Desktop/getDesktop) @log-path))
+
 (def logs-action
   "The menu action which opens the logs folder."
-  (seesaw/action :handler (fn [_]
-                            (.open (java.awt.Desktop/getDesktop) @log-path))
+  (seesaw/action :handler (fn [_] (open-logs-folder))
                  :name "Open Logs Folder"))
 
 (defn install-appenders

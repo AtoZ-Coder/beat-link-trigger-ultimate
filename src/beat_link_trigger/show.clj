@@ -3,6 +3,7 @@
   efficiently recognized tracks, with support for offline loading of
   tracks and editing of cues."
   (:require [beat-link-trigger.util :as util]
+            [beat-link-trigger.problems :as problems]
             [beat-link-trigger.editors :as editors]
             [beat-link-trigger.expressions :as expressions]
             [beat-link-trigger.help :as help]
@@ -130,8 +131,9 @@
         (binding [*ns* (the-ns (expressions/expressions-namespace show))]
           [(expression-fn status {:show show}) nil])
         (catch Throwable t
-          (timbre/error t "Problem running show global " kind " expression,"
-                        (get-in show [:contents :expressions kind]))
+          (problems/record! (str "Problem running show global " (name kind) " expression:\n"
+                                 (get-in show [:contents :expressions kind]))
+                            t)
           (when alert? (seesaw/alert (str "<html>Problem running show global " (name kind) " expression.<br><br>" t)
                                      :title "Exception in Show Expression" :type :error))
           [nil t])))))
@@ -2788,14 +2790,14 @@
   any already-open shows."
   []
   (doseq [show (vals (su/get-open-shows))]
-    (run-global-function show :online nil true)))
+    (run-global-function show :online nil false)))  ; Problems go to the status bar, no modal dialog.
 
 (defn run-show-offline-expressions
   "Called when we are going offline to run the going-offline expressions
   of any open shows."
   []
   (doseq [show (vals (su/get-open-shows))]
-    (run-global-function show :offline nil true)))
+    (run-global-function show :offline nil false)))  ; Problems go to the status bar, no modal dialog.
 
 
 (defn midi-environment-changed

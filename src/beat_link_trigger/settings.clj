@@ -5,6 +5,7 @@
             [beat-link-trigger.overlay :as overlay]
             [beat-link-trigger.players :as players]
             [beat-link-trigger.playlist-writer :as playlist]
+            [beat-link-trigger.problems :as problems]
             [beat-link-trigger.prefs :as prefs]
             [clojure.java.io :as io]
             [clojure.set :as set]
@@ -263,18 +264,15 @@
                    keyword
                    sanitize-startup-mode)]
       (when (not= :off mode)
-        (let [carabiner-frame (carabiner/show-window nil)]
-          (carabiner/connect)
-          (try
-            (carabiner/sync-mode mode)
-            (when (#{:passive :full} mode)
-              (carabiner/sync-link (:carabiner-sync-link preferences))
-              (carabiner/align-bars (:carabiner-align-bar preferences)))
-            (catch Exception e
-              (timbre/error e "Carabiner sync from preferences failed.")
-              (seesaw/alert carabiner-frame (str "Unable to enter Carabiner sync mode chosen in Settings.\n"
-                                                 "Please see the logs for more details..")
-                            :title "Carabiner Sync Failed" :type :error))))))
+        (carabiner/show-window nil)
+        (carabiner/connect)
+        (try
+          (carabiner/sync-mode mode)
+          (when (#{:passive :full} mode)
+            (carabiner/sync-link (:carabiner-sync-link preferences))
+            (carabiner/align-bars (:carabiner-align-bar preferences)))
+          (catch Exception e
+            (problems/record! "Unable to enter the Carabiner sync mode chosen in Settings." e)))))
 
     (when (:playlist-write? preferences)
       (if (can-write-playlist? preferences)
@@ -285,9 +283,8 @@
                  (dissoc :playlist-write?)))
             (when-let [root @settings-window]
               (seesaw/config! (seesaw/select root [:#write]) :selected? false))
-            (seesaw/alert trigger-frame (str "The settings say to write a playlist, but it can’t be written.\n"
-                                             "That setting is now turned off until you fix the configuration.")
-                          :title "Automatic Playlist Misconfiguration" :type :error))))
+            (problems/record! (str "The settings say to write a playlist, but it can’t be written. "
+                                   "That setting is now turned off until you fix the configuration.")))))
 
     (when (:run-obs-overlay preferences)
       (overlay/run-server))))

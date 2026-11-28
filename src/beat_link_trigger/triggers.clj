@@ -2,9 +2,11 @@
   "Implements the main window, displaying a list of triggers that send
   events in response to changes in CDJ states."
   (:require [beat-link-trigger.carabiner :as carabiner]
+            [beat-link-trigger.connection :as connection]
             [beat-link-trigger.editors :as editors]
             [beat-link-trigger.expressions :as expressions]
             [beat-link-trigger.help :as help]
+            [beat-link-trigger.logs :as logs]
             [beat-link-trigger.menus :as menus]
             [beat-link-trigger.nrepl :as nrepl]
             [beat-link-trigger.players :as players]
@@ -17,6 +19,7 @@
             [beat-link-trigger.show :as show]
             [beat-link-trigger.show-util :as show-util]
             [beat-link-trigger.prefs :as prefs]
+            [beat-link-trigger.problems :as problems]
             [beat-link-trigger.util :as util]
             [beat-carabiner.core :as beat-carabiner]
             [clojure.java.browse]
@@ -155,8 +158,9 @@
         (binding [*ns* (the-ns (expressions/expressions-namespace))]
           [(custom-fn status data) nil])
         (catch Throwable t
-          (timbre/error t (str "Problem running " (editors/triggers-editor-title kind trigger false) ":\n"
-                               (get-in data [:expressions kind])))
+          (problems/record! (str "Problem running " (editors/triggers-editor-title kind trigger false) ":\n"
+                                 (get-in data [:expressions kind]))
+                            t)
           (when alert?
             (seesaw/alert (str "<html>Problem running trigger " (name kind) " expression.<br><br>" t)
                           :title "Exception in Trigger Expression" :type :error))
@@ -700,10 +704,9 @@
         (binding [*ns* (the-ns (expressions/expressions-namespace))]
           [(custom-fn nil nil) nil])
         (catch Throwable t
-          (timbre/error t "Problem running global " kind " expression,"
-                        (get-in data [:expressions kind]))
-          (seesaw/alert (str "<html>Problem running global " (name kind) " expression.<br><br>" t)
-                        :title "Exception in Custom Expression" :type :error)
+          (problems/record! (str "Problem running global " (name kind) " expression:\n"
+                                 (get-in data [:expressions kind]))
+                            t)
           [nil t])))))
 
 (defn- paint-state
@@ -1342,8 +1345,9 @@
   number, based on whether we now see any players unable to handle
   that."
   []
-  (doseq [trigger (get-triggers)]
-    (show-device-status trigger))
+  (seesaw/invoke-later
+   (doseq [trigger (get-triggers)]
+     (show-device-status trigger)))
   (try
     (when-not (real-player?)
       (.setPassive metadata-finder (and (> (.getDeviceNumber virtual-cdj) 4)
@@ -1407,12 +1411,13 @@
   automatically."
   500)
 
+(declare go-offline start-reconnecting)
+
 (defonce ^{:private true
            :doc "Responds to the arrival or departure of DJ Link
   devices by updating our user interface appropriately. If we were
-  online and lost the last device, drop offline and then switch to
-  trying to go back online until the user cancels that, for reliable
-  headless operation."}
+  online and lost the last device, drop offline and reconnect in the
+  background as soon as a device reappears. All windows stay open."}
   device-listener
   (reify DeviceAnnouncementListener
     (deviceFound [_this _announcement]
@@ -1420,15 +1425,9 @@
     (deviceLost [_this _announcement]
       (rebuild-all-device-status)
       (when (and (util/online?) (empty? (.getCurrentDevices device-finder)))
-        ;; We are online but lost the last DJ Link device. Switch back to looking for the network.
-        (future
-          (seesaw/invoke-now  ; Go offline.
-           (.setSelected (online-menu-item) false))
-          (Thread/sleep offline-cooldown-ms)  ; Give things a chance to stabilize.
-          (seesaw/invoke-now  ; Finally, start trying to go back online, unless/until the user decides to give up.
-           (.setSelected (online-menu-item) true)))))))
-
-(declare go-offline)
+        ;; We are online but lost the last DJ Link device. Reconnect in the background.
+        (timbre/warn "Lost the last DJ Link device, will reconnect when one appears.")
+        (start-reconnecting nil)))))
 
 (defonce ^{:private true
            :doc "Used to detect the `VirtualCdj` shutting down
@@ -1438,14 +1437,9 @@
   (reify LifecycleListener
     (started [_this _]) ; Nothing to do.
     (stopped [_this _]
-      (future
-        (go-offline true) ; Indicate this is a special case of going offline even though VirtualCdj is offline already.
-        (seesaw/invoke-now
-         ;; Update the Online menu state, which calls `go-offline` again but that is a no-op this time.
-         (.setSelected (online-menu-item) false))
-        (Thread/sleep offline-cooldown-ms)  ; Give things a chance to stabilize.
-        (seesaw/invoke-now  ; Finally, start trying to go back online, unless/until the user decides to give up.
-         (.setSelected (online-menu-item) true))))))
+      (timbre/warn "VirtualCdj stopped unexpectedly, will reconnect in the background.")
+      ;; This is a special case of going offline even though VirtualCdj is offline already.
+      (start-reconnecting true))))
 
 (defn- translate-enabled-values
   "Convert from the old true/false model of enabled stored in early
@@ -1617,38 +1611,55 @@
   When we are sending status update packets, we are also able to
   actively request metadata of all types from the dbserver instances
   running on the other players, so we can request things like CD-Text
-  based information that Crate Digger can't obtain."
-  []
-  (when (util/online?)
-    (if (.inOpusQuadCompatibilityMode virtual-cdj)
-      (do
-        (seesaw/alert @trigger-frame (str "<html>You requested Beat Link Trigger to use a real player number.<br>"
-                                          "Features which require sending CDJ status packets, like tempo control,<br>"
-                                          "cannot be used with the Opus Quad. This request is being canceled.")
-                       :title "Cannot Pose as CDJ with Opus Quad" :type :error)
-        (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) false))
-      (if (> (.getDeviceNumber virtual-cdj) 4)
-        (let [players (count (util/visible-player-numbers))
-              options (to-array ["Cancel" "Go Offline"])
-              message (str "Beat Link Trigger is using device number " (.getDeviceNumber virtual-cdj)
-                           ".\nTo act like a real player, it needs to use number 1, 2, 3, or 4.\n\n"
-                           (if (< players 4)
-                             (str "Since there are fewer than 4 CDJs on the network, all you need to do is\n"
-                                  "go offline and then back online, and it will be able to use one of the\n"
-                                  "unused device numbers, which will work great.\n\n")
+  based information that Crate Digger can't obtain.
 
-                             (str "Please go offline, turn off one of the four CDJs currently on the network,\n"
-                                  "then go back online, which will let us use that player's device number.\n\n")))
-              choice (seesaw/invoke-now
-                       (javax.swing.JOptionPane/showOptionDialog
-                        nil message "Need to Change Device Number"
-                        javax.swing.JOptionPane/YES_NO_OPTION javax.swing.JOptionPane/ERROR_MESSAGE nil
-                        options (aget options (dec (count options)))))]
-          (if (zero? choice)
-            (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) false) ; Cancel.
-            (.setSelected (online-menu-item) false))) ; Go offline.
-        (do (.setSendingStatus virtual-cdj true)      ; We can do it.
-            (.setPassive metadata-finder false))))))
+  When `interactive?` is false (we are reconnecting in the background,
+  possibly mid-show), problems are recorded instead of shown in modal
+  dialogs, so nothing waits on a click."
+  ([]
+   (actively-send-status true))
+  ([interactive?]
+   (when (util/online?)
+     (cond
+       (and (not interactive?) (.inOpusQuadCompatibilityMode virtual-cdj))
+       (problems/record! "Cannot use a real player number with the Opus Quad, sending no status packets.")
+
+       (and (not interactive?) (> (.getDeviceNumber virtual-cdj) 4))
+       (problems/record! (str "Reconnected as device " (.getDeviceNumber virtual-cdj)
+                              ", which is not a real player number, so we are not sending status packets. "
+                              "Go offline and back online to try for a number from 1 to 4."))
+
+       (.inOpusQuadCompatibilityMode virtual-cdj)
+       (do
+         (seesaw/alert @trigger-frame (str "<html>You requested Beat Link Trigger to use a real player number.<br>"
+                                           "Features which require sending CDJ status packets, like tempo control,<br>"
+                                           "cannot be used with the Opus Quad. This request is being canceled.")
+                        :title "Cannot Pose as CDJ with Opus Quad" :type :error)
+         (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) false))
+
+       :else
+       (if (> (.getDeviceNumber virtual-cdj) 4)
+         (let [players (count (util/visible-player-numbers))
+               options (to-array ["Cancel" "Go Offline"])
+               message (str "Beat Link Trigger is using device number " (.getDeviceNumber virtual-cdj)
+                            ".\nTo act like a real player, it needs to use number 1, 2, 3, or 4.\n\n"
+                            (if (< players 4)
+                              (str "Since there are fewer than 4 CDJs on the network, all you need to do is\n"
+                                   "go offline and then back online, and it will be able to use one of the\n"
+                                   "unused device numbers, which will work great.\n\n")
+
+                              (str "Please go offline, turn off one of the four CDJs currently on the network,\n"
+                                   "then go back online, which will let us use that player's device number.\n\n")))
+               choice (seesaw/invoke-now
+                        (javax.swing.JOptionPane/showOptionDialog
+                         nil message "Need to Change Device Number"
+                         javax.swing.JOptionPane/YES_NO_OPTION javax.swing.JOptionPane/ERROR_MESSAGE nil
+                         options (aget options (dec (count options)))))]
+           (if (zero? choice)
+             (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) false) ; Cancel.
+             (.setSelected (online-menu-item) false))) ; Go offline.
+         (do (.setSendingStatus virtual-cdj true)      ; We can do it.
+             (.setPassive metadata-finder false)))))))
 
 (defn- actively-request-metadata-from-cdj-3000s
   "Even if we are not using a real player number, if the only other
@@ -1659,7 +1670,25 @@
             (not (.isAnyDeviceLimitedToThreeDatabaseClients device-finder)))
     (.setPassive metadata-finder false)))
 
-(declare go-online)
+(declare go-online go-offline-by-user)
+
+(defonce ^{:private true
+           :doc "Set while our own code changes the Online menu
+  item, so its listener does not treat the change as a user request."}
+  updating-online-menu?
+  (atom false))
+
+(defn- set-online-menu-quietly
+  "Updates the check mark of the Online menu item to match our state
+  without starting or stopping anything."
+  [selected?]
+  (seesaw/invoke-now
+   (when-let [item (online-menu-item)]
+     (reset! updating-online-menu? true)
+     (try
+       (.setSelected item (boolean selected?))
+       (finally
+         (reset! updating-online-menu? false))))))
 
 (defn expression-report-link
   "Returns the URL that can be used to open the triggers expression report."
@@ -1730,9 +1759,10 @@
                      (reset! report-actions-enabled? (= (.getStateChange e) java.awt.event.ItemEvent/SELECTED))))
     (seesaw/listen online-item :item-state-changed
                    (fn [^java.awt.event.ItemEvent e]
-                     (if (= (.getStateChange e) java.awt.event.ItemEvent/SELECTED)
-                       (go-online)
-                       (go-offline))))
+                     (when-not @updating-online-menu?
+                       (if (= (.getStateChange e) java.awt.event.ItemEvent/SELECTED)
+                         (go-online)
+                         (go-offline-by-user)))))
     (seesaw/listen real-item :item-state-changed
                    (fn [^java.awt.event.ItemEvent e]
                      (swap! trigger-prefs assoc :send-status? (= (.getStateChange e)
@@ -1801,6 +1831,53 @@
   (adjust-triggers dark?)
   (update-global-expression-icons preferences))
 
+(defn- update-status-bar
+  "Updates the status bar at the top of the Triggers window to show
+  our connection state and any recent problems."
+  []
+  (seesaw/invoke-later
+   (try
+     (when-let [frame @trigger-frame]
+       (let [conn-label  (seesaw/select frame [:#connection-status])
+             problem-btn (seesaw/select frame [:#problems])
+             conn-state  @connection/state
+             conn-text   (connection/status-text conn-state)
+             {:keys [count recent]} (problems/current)]
+         (when conn-label
+           (seesaw/config! conn-label
+                           :text (or conn-text "")
+                           :foreground (if (= :reconnecting conn-state) Color/ORANGE (seesaw/color :gray))
+                           :tip (when (= :reconnecting conn-state)
+                                  (str "<html>Network interfaces found:<br>"
+                                       (clojure.string/join "<br>" (help/list-network-interfaces))))
+                           :visible? (some? conn-text)))
+         (when problem-btn
+           (seesaw/config! problem-btn
+                           :text (str count " problem" (when (not= 1 count) "s") ", click to open logs")
+                           :tip (:summary (peek recent))
+                           :visible? (pos? count)))))
+     (catch Throwable t
+       (timbre/error t "Problem updating Triggers status bar")))))
+
+(defn- build-status-bar
+  "Creates the status bar shown at the top of the Triggers window."
+  []
+  (let [conn-label  (seesaw/label :id :connection-status :visible? false)
+        problem-btn (seesaw/button :id :problems :visible? false :foreground Color/RED
+                                   :listen [:action (fn [_]
+                                                      (problems/clear!)
+                                                      (try
+                                                        (logs/open-logs-folder)
+                                                        (catch Throwable t
+                                                          (timbre/error t "Problem opening logs folder"))))])]
+    (seesaw/border-panel :west conn-label :east problem-btn :hgap 10
+                         :border (javax.swing.BorderFactory/createEmptyBorder 2 6 2 6))))
+
+(defonce ^{:private true
+           :doc "Updates the status bar when problems are recorded."}
+  status-bar-problem-listener
+  (fn [_] (update-status-bar)))
+
 (defn- create-trigger-window
   "Create and show the trigger window."
   []
@@ -1808,12 +1885,17 @@
     (let [root           (seesaw/frame :title "Beat Link Triggers" :on-close :nothing
                                        :menubar (build-trigger-menubar))
           triggers       (seesaw/vertical-panel :id :triggers)
-          panel          (seesaw/scrollable triggers :user-data trigger-prefs)
+          scroller       (seesaw/scrollable triggers)
+          panel          (seesaw/border-panel :north (build-status-bar) :center scroller
+                                              :user-data trigger-prefs)
           theme-callback (partial ui-theme-changed root)]
       (seesaw/config! root :content panel)
       (reset! trigger-frame root)
       (seesaw/config! triggers :items (recreate-trigger-rows))
       (adjust-triggers)
+      (problems/add-listener! status-bar-problem-listener)
+      (add-watch connection/state ::status-bar (fn [_ _ _ _] (update-status-bar)))
+      (update-status-bar)
       (util/restore-window-position root :triggers nil)
       (seesaw/show! root)
       (check-for-parse-error)
@@ -1873,14 +1955,60 @@
   (.start (AnalysisTagFinder/getInstance))
   (reflect-online-state))
 
+(defn- start-beat-finder
+  "Starts listening for beat packets. Returns truthy on success. On
+  failure, stops the `VirtualCdj` so we are cleanly offline. When
+  `interactive?` is false, problems are recorded rather than shown in
+  modal dialogs."
+  [interactive?]
+  (try
+    (.start (BeatFinder/getInstance))
+    true
+    (catch Throwable t
+      (let [in-use? (instance? java.net.BindException t)
+            summary (if in-use?
+                      "Unable to listen for beat packets, socket is in use. Is rekordbox or another DJ Link program running?"
+                      "Problem starting Beat Finder, staying offline.")]
+        (problems/record! summary t)
+        (when interactive?
+          (seesaw/invoke-now
+           (seesaw/alert @trigger-frame (str "<html>" summary (when-not in-use? (str "<br><br>" t)))
+                         :title "Failed to Go Online" :type :error)))
+        (.stop virtual-cdj)
+        false))))
+
+(defn- complete-online-transition
+  "Finishes going online once the `VirtualCdj` is running: starts the
+  finders, runs the Came Online expressions and actions. Returns truthy
+  if we ended up online. When `interactive?` is false (a background
+  reconnect, possibly mid-show), nothing waits on a click."
+  [interactive?]
+  (when (start-beat-finder interactive?)
+    (.setPassive metadata-finder true)  ; Start out conservatively
+    (when (util/online?)
+      (start-other-finders)
+      (.addLifecycleListener virtual-cdj vcdj-lifecycle-listener))  ; React when VirtualCdj shuts down unexpectedly.
+    (if (real-player?)
+      (actively-send-status interactive?)
+      (actively-request-metadata-from-cdj-3000s))
+    (when (util/online?)
+      (run-global-function :online)
+      (seesaw/invoke-now
+       (try
+         (settings/run-online-actions @trigger-frame expression-globals)
+         (catch Throwable t
+           (problems/record! "Problem running the Came Online actions from Settings" t))))
+      (show/run-show-online-expressions)
+      (reset! connection/state :online))
+    (util/online?)))
+
 (defn start
   "Create the Triggers window, and register all the notification
   handlers it needs in order to stay up to date with events on the
-  MIDI and DJ Link networks. When we are supposed to go online, try
-  doing so, and run any custom Came Online expressions. If the window
-  already exists, just bring it to the front, to support returning to
-  online operation. Returns truthy if the window was created for the
-  first time."
+  MIDI and DJ Link networks. If we are already online, finish going
+  online and run any custom Came Online expressions. If the window
+  already exists, just bring it to the front. Returns truthy if the
+  window was created for the first time."
   []
   (let [already-created @trigger-frame]
     (if @trigger-frame
@@ -1904,37 +2032,10 @@
         (.addUpdateListener virtual-cdj status-listener)
         (rebuild-all-device-status)  ; In case any came or went while we were setting up the listener
         (.addBeatListener (BeatFinder/getInstance) beat-listener)))  ; Allow triggers to respond to beats
-    (try
-      (.start (BeatFinder/getInstance))
-      (catch java.net.BindException e
-        (timbre/error e "Unable to start Beat Finder, is rekordbox or another instance running? Staying offline.")
-        (seesaw/invoke-now
-         (seesaw/alert @trigger-frame
-                       (str "<html>Unable to listen for beat packets, socket is in use.<br>"
-                            "Is rekordbox or another DJ Link program running?")
-                       :title "Failed to Go Online" :type :error)
-         (.stop virtual-cdj)
-         (.setSelected (online-menu-item) false)))
-      (catch Throwable t
-        (timbre/error t "Problem starting Beat Finder, staying offline.")
-        (seesaw/invoke-now
-         (seesaw/alert @trigger-frame
-                       (str "<html>Unable to listen for beat packets, check the log file for details.<br><br>" t)
-                       :title "Problem Trying to Go Online" :type :error)
-         (.stop virtual-cdj)
-         (.setSelected (online-menu-item) false))))
-    (.setPassive metadata-finder true)  ; Start out conservatively
-    (when (util/online?)
-      (start-other-finders)
-      (.addLifecycleListener virtual-cdj vcdj-lifecycle-listener))  ; React when VirtualCdj shuts down unexpectedly.
-    (if (real-player?)
-      (actively-send-status)
-      (actively-request-metadata-from-cdj-3000s))
-    (when (util/online?)
-      (run-global-function :online)
-      (settings/run-online-actions @trigger-frame expression-globals)
-      (show/run-show-online-expressions))
-
+    (if (util/online?)
+      (when-not (complete-online-transition true)
+        (set-online-menu-quietly false))
+      (start-beat-finder true))
     (not already-created)))  ; Indicate whether this was the first creation of the Triggers window
 
 (defn go-offline
@@ -1945,7 +2046,7 @@
   online state is checked. However, in the special case of reacting to
   the `VirtualCdj` unexpectedly shutting itself down due to network
   problems, we want to be able to run expressions and do proper
-  cleanup."
+  cleanup. Blocks for a moment, so call it off the Swing thread."
   ([]
    (go-offline (util/online?)))
   ([was-online?]
@@ -1953,25 +2054,124 @@
    (when was-online?  ; Don't do all this if we got here from a failed attempt to go online.
      (show/run-show-offline-expressions)
      (run-global-function :offline)
-     (.stop (WaveformFinder/getInstance))
-     (.stop (BeatGridFinder/getInstance))
-     (.stop (ArtFinder/getInstance))
-     (.stop metadata-finder)
-     (.stop (BeatFinder/getInstance))
-     (.stop (org.deepsymmetry.beatlink.dbserver.ConnectionManager/getInstance))
-     (.stop virtual-cdj)
+     (doseq [stop! [#(.stop (WaveformFinder/getInstance))
+                    #(.stop (BeatGridFinder/getInstance))
+                    #(.stop (ArtFinder/getInstance))
+                    #(.stop metadata-finder)
+                    #(.stop (BeatFinder/getInstance))
+                    #(.stop (org.deepsymmetry.beatlink.dbserver.ConnectionManager/getInstance))
+                    #(.stop virtual-cdj)]]
+       (try
+         (stop!)
+         (catch Throwable t
+           (timbre/error t "Problem stopping a component while going offline"))))
      (Thread/sleep 200))  ; Wait for straggling update packets
    (reflect-online-state)
    (rebuild-all-device-status)))
 
-(defn go-online
-  "Try to transition to an online state, updating the UI appropriately."
+(defonce ^{:private true
+           :doc "Guards against running two reconnect loops at once."}
+  reconnect-running?
+  (atom false))
+
+(defn- go-online-quietly
+  "Tries to go online without any modal dialogs, because this can
+  happen in the middle of a show. Returns truthy on success."
   []
+  (.setUseStandardPlayerNumber virtual-cdj (real-player?))
+  (if-not (.start virtual-cdj)
+    (do (timbre/warn "Unable to start VirtualCdj, will retry.") false)
+    (do
+      (timbre/info "Went online, using player number" (.getDeviceNumber virtual-cdj)
+                   "and Opus Quad compatibility mode is" (.inOpusQuadCompatibilityMode virtual-cdj))
+      (when-let [interfaces (seq (help/list-conflicting-network-interfaces))]
+        (problems/record! (str "Found multiple network interfaces on the DJ Link network, which can cause "
+                               "duplicate packets: " (clojure.string/join ", " interfaces))))
+      (try
+        (when-let [unreachables (seq (.findUnreachablePlayers virtual-cdj))]
+          (problems/record! (str "Found devices on multiple networks, and DJ Link can only use one. "
+                                 "Unreachable: "
+                                 (clojure.string/join
+                                  ", " (sort (map (fn [^org.deepsymmetry.beatlink.DeviceAnnouncement device]
+                                                    (str (.getDeviceName device) " ("
+                                                         (.getHostAddress (.getAddress device)) ")"))
+                                                  unreachables))))))
+        (catch Exception e
+          (timbre/error e "Problem finding unreachable players, did network change while going online?")))
+      (if (complete-online-transition false)
+        true
+        (do (when (.isRunning virtual-cdj) (.stop virtual-cdj)) false)))))
+
+(defn- devices-present-fn
+  "Returns a function that makes sure the `DeviceFinder` is running and
+  reports whether any DJ Link devices are visible. A failure to start
+  the finder is recorded once, not on every poll."
+  []
+  (let [warned? (atom false)]
+    (fn []
+      (try
+        (when-not (.isRunning device-finder)
+          (.start device-finder))
+        (reset! warned? false)
+        (boolean (seq (.getCurrentDevices device-finder)))
+        (catch Throwable t
+          (when (compare-and-set! warned? false true)
+            (problems/record! (str "Unable to search for DJ Link devices. Is rekordbox or another DJ Link "
+                                   "program running? Still trying.")
+                              t))
+          false)))))
+
+(defn start-reconnecting
+  "Goes back online in the background as soon as a DJ Link device is
+  visible, keeping every window open and showing that players are
+  offline in the Triggers window until then. If `was-online?` is not
+  `nil`, we first go offline cleanly, passing it to `go-offline`. Does
+  nothing if a reconnect loop is already running. Stops if the user
+  unchecks Online."
+  [was-online?]
+  (when (compare-and-set! reconnect-running? false true)
+    (reset! connection/state :reconnecting)
+    (set-online-menu-quietly true)
+    (future
+      (try
+        (when (some? was-online?)
+          (go-offline was-online?))
+        (when (nil? was-online?)
+          (when (util/online?) (go-offline true)))
+        (Thread/sleep offline-cooldown-ms)  ; Give things a chance to stabilize.
+        (seesaw/invoke-now (sim/close-all-simulators))
+        (let [online? (connection/reconnect-loop
+                       {:devices-present? (devices-present-fn)
+                        :try-online!      go-online-quietly
+                        :keep-trying?     #(= :reconnecting @connection/state)
+                        :sleep!           #(Thread/sleep (long %))})]
+          (if online?
+            (do
+              (timbre/info "Back online.")
+              (set-online-menu-quietly true)
+              (reflect-online-state)
+              (rebuild-all-device-status))
+            (timbre/info "Stopped trying to reconnect.")))
+        (catch Throwable t
+          (problems/record! "Problem reconnecting to the DJ Link network" t)
+          (reset! connection/state :offline)
+          (set-online-menu-quietly false))
+        (finally
+          (reset! reconnect-running? false))))))
+
+(defn go-online
+  "Starts going online in the background. The Triggers window stays
+  open and shows that we are waiting for players."
+  []
+  (start-reconnecting nil))
+
+(defn- go-offline-by-user
+  "Called when the user unchecks Online. Stops any reconnect attempt
+  and goes offline off the Swing thread so the UI stays responsive."
+  []
+  (reset! connection/state :offline)
   (future
-    (seesaw/invoke-now
-     (seesaw/hide! @trigger-frame)
-     (sim/close-all-simulators))
-    ((resolve 'beat-link-trigger.core/try-going-online))
-    (when-not (util/online?)
-      (seesaw/invoke-now  ; We failed to go online, so update the menu to reflect that.
-       (.setSelected (online-menu-item) false)))))
+    (try
+      (go-offline)
+      (catch Throwable t
+        (problems/record! "Problem going offline" t)))))
