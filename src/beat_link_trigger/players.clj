@@ -453,9 +453,12 @@
     ;; The tempo itself, as large as the space allows.
     (.setPaint g tempo-color)
     (.setFont g (util/get-display-font :segment Font/PLAIN 42))
-    (.drawString g (subs tempo-string 0 4) (int 0) (int 60))
-    (.setFont g (util/get-display-font :segment Font/PLAIN 28))
-    (.drawString g (subs tempo-string 4) (int 134) (int 60))
+    (let [whole (subs tempo-string 0 4)
+          width (.stringWidth (.getFontMetrics g) whole)]
+      (.drawString g whole (int 0) (int 60))
+      ;; The tenths sit right after the decimal point, a little smaller.
+      (.setFont g (util/get-display-font :segment Font/PLAIN 28))
+      (.drawString g (subs tempo-string 4) (float (+ width 2.0)) (float 60.0)))
     ;; Pitch underneath, smaller.
     (when pitch
       (let [abs-pitch (Math/abs (double pitch))
@@ -656,20 +659,23 @@
   [s {:keys [player title-label artist-label big-tempo on-air beat time remain mood-label bank-label
              usb-gear usb-label usb-name sd-gear sd-label sd-name art detail preview n]}]
   (let [gap        (scaled s 3)
-        text-wmax  (str "growx, wmin 10, wmax " (scaled s 200))
+        info-width (scaled s 236)
+        text-wmax  (str "growx, wmin 10, wmax " (- info-width (scaled s 50)))
+        name-wmax  (str "wmax " (scaled s 70))
         info       (mig/mig-panel
                     :background palette/black
-                    :constraints [(str "insets " gap ", gap " gap " " (scaled s 1)) "" ""]
+                    :constraints [(str "insets " gap ", gap " gap " " (scaled s 1) ", width " info-width "!")
+                                  "" ""]
                     :items [[player "spany 2, top"]
-                            [title-label (str "span 2, " text-wmax ", wrap")]
-                            [artist-label (str "span 2, " text-wmax ", wrap")]
+                            [title-label (str text-wmax ", wrap")]
+                            [artist-label (str text-wmax ", wrap")]
                             [big-tempo "span, wrap"]
-                            [on-air "span, split 4, flowy"] [beat ""]
-                            [time "gapleft push"] [remain "wrap"]
+                            [on-air "span, split 2"] [beat "aligny center, wrap"]
+                            [time "span, split 2"] [remain "wrap"]
                             [mood-label "span, split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]
-                            [usb-gear "span, split 6, hidemode 3"] [usb-label ""]
-                            [usb-name (str "wmax " (scaled s 90))]
-                            [sd-gear "hidemode 3"] [sd-label ""] [sd-name (str "wmax " (scaled s 90))]])
+                            [usb-gear "span, split 6, hidemode 3"] [usb-label ""] [usb-name name-wmax]
+                            [sd-gear (str "gapleft " (scaled s 8) ", hidemode 3")] [sd-label ""]
+                            [sd-name name-wmax]])
         wave-panel (mig/mig-panel
                     :background palette/black
                     :constraints [(str "insets " gap ", gap 0, fill") "[grow]" ""]
