@@ -7,6 +7,8 @@ import org.deepsymmetry.beatlink.data.BeatGrid;
 import org.deepsymmetry.beatlink.data.CueList;
 import org.deepsymmetry.beatlink.data.OverlayPainter;
 import org.deepsymmetry.beatlink.data.PlaybackState;
+import org.deepsymmetry.beatlink.data.TimeFinder;
+import org.deepsymmetry.beatlink.data.TrackPositionUpdate;
 import org.deepsymmetry.beatlink.data.TrackMetadata;
 import org.deepsymmetry.beatlink.data.WaveformDetail;
 import org.deepsymmetry.beatlink.data.WaveformDetailComponent;
@@ -20,6 +22,7 @@ import java.awt.*;
 import java.awt.font.LineMetrics;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
+import javax.swing.Timer;
 import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -36,8 +39,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *       the waveform, translucent loop regions, and an outlined playhead that stays visible on bright audio.</li>
  * </ul>
  *
- * All positioning methods ({@link #millisecondsToX(long)}, {@link #getXForBeat(int)} and so on) are inherited
- * unchanged, so existing overlay painters line up exactly as before.
+ * When scrolling with the track (auto-scroll), the playhead is a fixed needle in the center and the waveform
+ * flows under it. The play position is read fresh for every frame and kept as a fractional pixel offset, with
+ * the display redrawn at 60 frames per second while a player is playing, so the scroll is smooth instead of
+ * stepping each time a status packet arrives. {@link #millisecondsToX(long)} and {@link #getTimeForX(int)} use
+ * the same position, so beat lines, cues and overlay painters move in step with the waveform.
  */
 public class SharpWaveformDetailComponent extends WaveformDetailComponent {
 
@@ -58,6 +64,16 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
     private static final Color PLAYBACK_MARKER_PLAYING = new Color(255, 0, 0, 245);
     private static final Color PLAYBACK_MARKER_STOPPED = new Color(255, 255, 255, 245);
 
+    /**
+     * Half frames (the waveform's units) per millisecond: 75 frames per second, two half frames each.
+     */
+    private static final double HALF_FRAMES_PER_MS = 0.15;
+
+    /**
+     * Redraw interval while playing, about 60 frames per second.
+     */
+    private static final int FRAME_INTERVAL_MS = 16;
+
     private static final BasicStroke FILL_STROKE = new BasicStroke(3, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL,
             0, new float[]{3, 3}, 0);
 
@@ -71,6 +87,17 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
      */
     private transient volatile Samples samples;
 
+    /**
+     * The play position, in fractional milliseconds, used for everything drawn during the current paint, so the
+     * waveform, grid, cues and overlays all agree. {@code NaN} when we are not painting.
+     */
+    private transient volatile double paintPosition = Double.NaN;
+
+    /**
+     * Drives smooth redraws while the monitored player is playing.
+     */
+    private transient Timer frameTimer;
+
     public SharpWaveformDetailComponent(int player) {
         super(player);
     }
@@ -81,6 +108,137 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
 
     public SharpWaveformDetailComponent(WaveformDetail waveform, CueList cueList, BeatGrid beatGrid) {
         super(waveform, cueList, beatGrid);
+    }
+
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        if (frameTimer == null) {
+            frameTimer = new Timer(FRAME_INTERVAL_MS, e -> {
+                if (isShowing() && getAutoScroll() && anyPlaying()) {
+                    repaint();
+                }
+            });
+            frameTimer.setCoalesce(true);
+        }
+        frameTimer.start();
+    }
+
+    @Override
+    public void removeNotify() {
+        if (frameTimer != null) {
+            frameTimer.stop();
+        }
+        super.removeNotify();
+    }
+
+    private boolean anyPlaying() {
+        for (PlaybackState state : getPlaybackState()) {
+            if (state.playing) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * How quickly the displayed position eases toward the reported position, in seconds. Each status packet
+     * corrects the time finder's estimate by a few milliseconds; following those corrections instantly makes the
+     * waveform twitch, so we glide toward them over about this long instead.
+     */
+    private static final double CORRECTION_SECONDS = 0.35;
+
+    /**
+     * Corrections larger than this (a seek, a cue jump, a loop) are applied at once rather than glided.
+     */
+    private static final double SNAP_MS = 120.0;
+
+    private double smoothedMs = Double.NaN;
+    private long smoothedAt;
+
+    /**
+     * Advances our own play clock: it runs at the player's pitch-adjusted speed from wherever it was last frame,
+     * and eases toward the position the time finder reports, so the scroll speed is steady and never jumps
+     * when a packet arrives.
+     */
+    private synchronized double smoothedPosition(TrackPositionUpdate update, long target) {
+        final long now = System.nanoTime();
+        if (!update.playing || Double.isNaN(smoothedMs)) {
+            smoothedMs = target;
+        } else {
+            final double elapsedMs = (now - smoothedAt) / 1_000_000.0;
+            final double direction = update.reverse ? -1.0 : 1.0;
+            final double predicted = smoothedMs + elapsedMs * update.pitch * direction;
+            final double error = target - predicted;
+            if (Math.abs(error) > SNAP_MS) {
+                smoothedMs = target;
+            } else {
+                final double blend = 1.0 - Math.exp(-(elapsedMs / 1000.0) / CORRECTION_SECONDS);
+                smoothedMs = predicted + error * blend;
+            }
+        }
+        smoothedAt = now;
+        return smoothedMs;
+    }
+
+    /**
+     * The freshest, smoothest play position we can get. When we are watching a real player, we follow the time
+     * finder, which interpolates between status packets, through our own steady clock (see
+     * {@link #smoothedPosition}). Otherwise (simulation, or a show's static view) we use the stored position.
+     */
+    private double livePosition() {
+        final int player = getMonitoredPlayer();
+        if (player > 0) {
+            try {
+                final TimeFinder finder = TimeFinder.getInstance();
+                if (finder.isRunning()) {
+                    final TrackPositionUpdate update = finder.getLatestPositionFor(player);
+                    final long time = finder.getTimeFor(player);
+                    if (update != null && time >= 0) {
+                        return smoothedPosition(update, time);
+                    }
+                }
+            } catch (RuntimeException e) {
+                // Fall through to the stored position.
+            }
+        }
+        synchronized (this) {
+            smoothedMs = Double.NaN;
+        }
+        return getFurthestPlaybackPosition();
+    }
+
+    private double currentPosition() {
+        final double painting = paintPosition;
+        return Double.isNaN(painting) ? livePosition() : painting;
+    }
+
+    /**
+     * The exact, fractional x coordinate for a time. In auto-scroll mode the play position sits at the center.
+     */
+    private double xFor(long milliseconds) {
+        final int scale = Math.max(1, getScale());
+        if (getAutoScroll()) {
+            return getWidth() / 2.0 + (milliseconds - currentPosition()) * HALF_FRAMES_PER_MS / scale;
+        }
+        return Util.timeToHalfFrame(milliseconds) / (double) scale;
+    }
+
+    @Override
+    public int millisecondsToX(long milliseconds) {
+        if (!getAutoScroll()) {
+            return super.millisecondsToX(milliseconds);
+        }
+        return (int) Math.floor(xFor(milliseconds));
+    }
+
+    @Override
+    public long getTimeForX(int x) {
+        if (!getAutoScroll()) {
+            return super.getTimeForX(x);
+        }
+        final int scale = Math.max(1, getScale());
+        return Math.round((x - getWidth() / 2.0) * scale / HALF_FRAMES_PER_MS + currentPosition());
     }
 
     /**
@@ -156,9 +314,9 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
      * painters. (The parent's own waveform drawing is two pixels off from those, and jumps in steps of
      * {@code scale} segments while scrolling; this keeps everything aligned and scrolling smoothly.)
      */
-    private double segmentForX(double x, int scale, boolean autoScroll, long playHalfFrame) {
+    private double segmentForX(double x, int scale, boolean autoScroll, double playHalfFrame) {
         if (autoScroll) {
-            return (x - ((getWidth() / 2) + 2)) * scale + playHalfFrame;
+            return (x - getWidth() / 2.0) * scale + playHalfFrame;
         }
         return x * scale;
     }
@@ -183,17 +341,22 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
             return;
         }
 
-        final Graphics2D g2 = (Graphics2D) g.create();
+        paintPosition = livePosition();  // Freeze the position so every part of this frame agrees.
         try {
-            paintSharp(g2, cueList, beatGrid, songStructure);
-        } finally {
-            g2.dispose();
-        }
+            final Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                paintSharp(g2, cueList, beatGrid, songStructure);
+            } finally {
+                g2.dispose();
+            }
 
-        // Let any attached overlay painter draw on the original graphics, exactly as the parent does.
-        final OverlayPainter painter = WaveformPaint.ref(this, WaveformDetailComponent.class, "overlayPainter");
-        if (painter != null) {
-            painter.paintOverlay(this, g);
+            // Let any attached overlay painter draw on the original graphics, exactly as the parent does.
+            final OverlayPainter painter = WaveformPaint.ref(this, WaveformDetailComponent.class, "overlayPainter");
+            if (painter != null) {
+                painter.paintOverlay(this, g);
+            }
+        } finally {
+            paintPosition = Double.NaN;
         }
     }
 
@@ -208,18 +371,20 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
         final int maxHeight = axis - VERTICAL_MARGIN;
         final int scale = Math.max(1, getScale());
         final boolean autoScroll = getAutoScroll();
-        final long playHalfFrame = autoScroll ? Util.timeToHalfFrame(getFurthestPlaybackPosition()) : 0;
+        final double playHalfFrame = autoScroll ? currentPosition() * HALF_FRAMES_PER_MS : 0;
         final Color indicator = getIndicatorColor();
         final Color emphasis = getEmphasisColor();
 
         paintLoops(g, cueList, axis, maxHeight);
-        if (beatGrid != null) {
-            paintGridLines(g, clip, beatGrid, scale, axis, maxHeight, indicator);
-        }
 
         final WaveformDetail detail = getWaveform();
         if (detail != null && maxHeight > 0) {
             paintWave(g, clip, samplesFor(detail), scale, autoScroll, playHalfFrame, axis, maxHeight);
+        }
+
+        // Beat and bar lines go over the waveform, translucent, so they stay visible through loud passages.
+        if (beatGrid != null) {
+            paintGridLines(g, clip, beatGrid, scale, axis, maxHeight, indicator);
         }
 
         if (beatGrid != null) {
@@ -276,35 +441,41 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
     }
 
     /**
-     * Faint full-height lines behind the waveform: bars stronger than beats, phrases (every four bars)
-     * stronger still. This makes it easy to count beats when placing cues.
+     * Translucent full-height beat lines drawn over the waveform: every beat, with bar lines (each downbeat)
+     * brighter and wider, and every fourth bar brighter still, so you can count beats and bars at a glance.
+     * Positions are fractional, so the lines glide with the waveform instead of snapping between pixels.
      */
     private void paintGridLines(Graphics2D g, Rectangle clip, BeatGrid beatGrid, int scale, int axis, int maxHeight,
                                 Color indicator) {
-        final Color beatLine = WaveformPaint.alpha(indicator, 26);
-        final Color barLine = WaveformPaint.alpha(indicator, 60);
-        final Color phraseLine = WaveformPaint.alpha(indicator, 95);
-        final int right = clip.x + clip.width;
+        final Color beatLine = WaveformPaint.alpha(indicator, 70);
+        final Color barLine = WaveformPaint.alpha(indicator, 165);
+        final Color phraseLine = WaveformPaint.alpha(indicator, 225);
+        final double right = clip.x + clip.width;
+        final Rectangle2D.Double line = new Rectangle2D.Double();
         for (int beat = firstVisibleBeat(clip, beatGrid); beat <= beatGrid.beatCount; beat++) {
-            final int x = millisecondsToX(beatGrid.getTimeWithinTrack(beat));
-            if (x > right + 1) {
+            final double x = xFor(beatGrid.getTimeWithinTrack(beat));
+            if (x > right + 2) {
                 break;
             }
             final boolean downbeat = beatGrid.getBeatWithinBar(beat) == 1;
             if (!downbeat && scale > MAX_BEAT_SCALE) {
                 continue;
             }
+            final double width;
             if (downbeat) {
                 final boolean phrase = (beatGrid.getBarNumber(beat) - 1) % 4 == 0;
                 g.setColor(phrase ? phraseLine : barLine);
+                width = phrase ? 2.5 : 2.0;
             } else {
                 g.setColor(beatLine);
+                width = 1.0;
             }
-            g.fillRect(x, axis - maxHeight, 1, maxHeight * 2);
+            line.setRect(x - width / 2.0, axis - maxHeight, width, maxHeight * 2.0);
+            g.fill(line);
         }
     }
 
-    private void paintWave(Graphics2D g, Rectangle clip, Samples s, int scale, boolean autoScroll, long playHalfFrame,
+    private void paintWave(Graphics2D g, Rectangle clip, Samples s, int scale, boolean autoScroll, double playHalfFrame,
                            int axis, int maxHeight) {
         final double step = 1.0 / WaveformPaint.deviceScale(g);
         final double unit = maxHeight / 31.0;  // The waveform data uses 31 as full height.
@@ -352,9 +523,10 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
 
     private void paintBeatTicks(Graphics2D g, Rectangle clip, BeatGrid beatGrid, int scale, int axis, int maxHeight,
                                 Color indicator, Color emphasis) {
-        final int right = clip.x + clip.width;
+        final double right = clip.x + clip.width;
+        final Rectangle2D.Double tick = new Rectangle2D.Double();
         for (int beat = firstVisibleBeat(clip, beatGrid); beat <= beatGrid.beatCount; beat++) {
-            final int x = millisecondsToX(beatGrid.getTimeWithinTrack(beat));
+            final double x = xFor(beatGrid.getTimeWithinTrack(beat));
             if (x > right + 2) {
                 break;
             }
@@ -364,12 +536,16 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
             }
             if (downbeat) {
                 g.setColor(emphasis);
-                g.fillRect(x - 1, axis - maxHeight - 1 - DOWNBEAT_MARKER_HEIGHT, 2, DOWNBEAT_MARKER_HEIGHT);
-                g.fillRect(x - 1, axis + maxHeight + 1, 2, DOWNBEAT_MARKER_HEIGHT);
+                tick.setRect(x - 1.0, axis - maxHeight - 1 - DOWNBEAT_MARKER_HEIGHT, 2, DOWNBEAT_MARKER_HEIGHT);
+                g.fill(tick);
+                tick.setRect(x - 1.0, axis + maxHeight + 1, 2, DOWNBEAT_MARKER_HEIGHT);
+                g.fill(tick);
             } else {
                 g.setColor(indicator);
-                g.fillRect(x, axis - maxHeight - 1 - BEAT_MARKER_HEIGHT, 1, BEAT_MARKER_HEIGHT);
-                g.fillRect(x, axis + maxHeight + 1, 1, BEAT_MARKER_HEIGHT);
+                tick.setRect(x - 0.5, axis - maxHeight - 1 - BEAT_MARKER_HEIGHT, 1, BEAT_MARKER_HEIGHT);
+                g.fill(tick);
+                tick.setRect(x - 0.5, axis + maxHeight + 1, 1, BEAT_MARKER_HEIGHT);
+                g.fill(tick);
             }
         }
     }
@@ -477,8 +653,38 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
         }
     }
 
+    /**
+     * The fixed play-position needle in the center of an auto-scrolling view: a full-height line with a dark
+     * halo so it reads on any waveform color, and small pointers at the top and bottom edges.
+     */
+    private void paintNeedle(Graphics2D g, int height, Color color) {
+        final double center = getWidth() / 2.0;
+        g.setColor(PLAYHEAD_HALO);
+        g.fill(new Rectangle2D.Double(center - 2.5, 0, 5, height));
+        g.setColor(color);
+        g.fill(new Rectangle2D.Double(center - 1, 0, 2, height));
+        final double size = Math.max(5.0, Math.min(9.0, height / 14.0));
+        final Path2D.Double pointer = new Path2D.Double();
+        pointer.moveTo(center - size, 0);
+        pointer.lineTo(center + size, 0);
+        pointer.lineTo(center, size);
+        pointer.closePath();
+        pointer.moveTo(center - size, height);
+        pointer.lineTo(center + size, height);
+        pointer.lineTo(center, height - size);
+        pointer.closePath();
+        g.fill(pointer);
+        g.setColor(PLAYHEAD_HALO);
+        g.setStroke(new BasicStroke(1f));
+        g.draw(pointer);
+    }
+
     private void paintPlayheads(Graphics2D g, Color indicator, Color emphasis) {
         final int height = getHeight();
+        if (getAutoScroll()) {
+            paintNeedle(g, height, anyPlaying() ? emphasis : indicator);
+            return;
+        }
         // Stopped players first, so playing ones win when they overlap.
         for (int pass = 0; pass < 2; pass++) {
             final boolean playing = pass == 1;

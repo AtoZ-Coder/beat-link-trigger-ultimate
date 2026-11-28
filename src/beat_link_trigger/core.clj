@@ -76,6 +76,11 @@
      ;; but it is not yet working either.
      (System/setProperty "apple.awt.application.appearance" "system")
 
+     ;; Draw with Apple's Metal graphics pipeline on the Mac, which keeps the scrolling waveforms smooth.
+     ;; This must be set before the first window is created.
+     (when (nil? (System/getProperty "sun.java2d.metal"))
+       (System/setProperty "sun.java2d.metal" "true"))
+
      ;; Switch to the Swing Event Dispatch Thread to configure the user interface.
      (seesaw/invoke-now
        (seesaw/native!) ; Adopt as native a look-and-feel as possible.
