@@ -997,15 +997,20 @@
           ;; at scale 1.0, :columns is the current column count, and :packed-size the size the window
           ;; had after we last packed it.
           state         (atom {})
+          ;; Player cells are only built while online. Building them starts the finders (and the
+          ;; VirtualCdj) through the waveform components, which would block the Swing thread while
+          ;; offline. While offline the window shows just the players-offline indicator.
           build-cells!  (fn [scale]
-                          (let [old-chan          (:chan @state)
-                                chan              (async/promise-chan)
-                                cells             (create-player-cells chan scale detail-zooms)
-                                ^Dimension size   (.getPreferredSize ^JComponent (first cells))]
+                          (let [old-chan (:chan @state)]
                             (when old-chan (>!! old-chan :done))
-                            (swap! state assoc :scale scale :chan chan :cells cells
-                                   :natural [(max 1.0 (/ (.getWidth size) scale))
-                                             (max 1.0 (/ (.getHeight size) scale))])))
+                            (if-not (.isRunning virtual-cdj)
+                              (swap! state assoc :scale scale :chan nil :cells [] :natural [1.0 1.0])
+                              (let [chan            (async/promise-chan)
+                                    cells           (create-player-cells chan scale detail-zooms)
+                                    ^Dimension size (.getPreferredSize ^JComponent (first cells))]
+                                (swap! state assoc :scale scale :chan chan :cells cells
+                                       :natural [(max 1.0 (/ (.getWidth size) scale))
+                                                 (max 1.0 (/ (.getHeight size) scale))])))))
           show-grid!    (fn [visible columns]
                           (swap! state assoc :columns columns)
                           (seesaw/config! root :content (seesaw/scrollable
@@ -1053,7 +1058,7 @@
                               (if (user-sized?) (fit!) (pack!)))
                             (catch Throwable t
                               (timbre/error t "Problem laying out Player Status window"))))
-          rebuild!      (fn []  ; We went online again: start fresh cells, like a newly opened window.
+          rebuild!      (fn []  ; We went online or offline: fresh cells online, none offline.
                           (try
                             (when (.isDisplayable root)
                               (build-cells! (or (:scale @state) (ui-scale/zoom-factor)))
@@ -1079,17 +1084,21 @@
                           (deviceLost [_this _]
                             (seesaw/invoke-later (refresh!))))
           stop-listener (reify LifecycleListener  ; Stay open while offline, and show players again when back.
-                          (started [_this _sender]
-                            (seesaw/invoke-later (rebuild!)))
+                          (started [_this _sender])  ; We rebuild once fully online, see the state watch below.
                           (stopped [_this _sender]
-                            (seesaw/invoke-later (refresh!))))]
+                            (seesaw/invoke-later (rebuild!))))]
       (.setMinimumSize root (Dimension. 320 160))
       (pack!)
       (.addDeviceAnnouncementListener device-finder dev-listener)
       (.addLifecycleListener virtual-cdj stop-listener)
+      ;; Build player cells only once we are fully online (the finders are already running then,
+      ;; so building cells does not start anything on the Swing thread).
       (add-watch connection/state state-key (fn [_ _ old new]
                                               (when (not= old new)
-                                                (seesaw/invoke-later (refresh!)))))
+                                                (seesaw/invoke-later
+                                                 (if (or (= new :online) (= old :online))
+                                                   (rebuild!)
+                                                   (refresh!))))))
       ;; Changing the interface zoom returns the window to its natural size at the new zoom,
       ;; unless it is maximized, in which case the cells keep filling it.
       (ui-scale/add-zoom-listener zoom-key (fn [_]
