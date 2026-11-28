@@ -423,6 +423,48 @@
       (.setFont g (util/get-display-font :segment Font/PLAIN 12))
       (.drawString g (subs tempo-string 4) (int 107) (int 22)))))
 
+(defn- paint-big-tempo
+  "Draws the dominant tempo display for a player row: the effective BPM
+  in large digits (amber when this player is tempo master), the pitch
+  percentage beneath it, and MASTER or SYNC badges. Designed for a
+  component 200 by 80 pixels. Arguments are player number, the
+  component being drawn, and the graphics context in which drawing is
+  taking place."
+  [n _ ^Graphics2D g]
+  (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
+  (.setRenderingHint g RenderingHints/KEY_TEXT_ANTIALIASING RenderingHints/VALUE_TEXT_ANTIALIAS_ON)
+  (let [[pitch tempo master synced bpm-only] (tempo-values n)
+        tempo-color                          (if master palette/amber palette/text)
+        tempo-string                         (clojure.string/replace (format-tempo tempo) " " "!")]
+    ;; Label and badges along the top.
+    (.setPaint g palette/muted)
+    (.setFont g (util/get-display-font :teko Font/PLAIN 15))
+    (.drawString g "BPM" (int 2) (int 13))
+    (letfn [(badge [x text ^Color fill]
+              (let [frame (java.awt.geom.RoundRectangle2D$Double. (double x) 1.0 46.0 15.0 5.0 5.0)]
+                (.setPaint g fill)
+                (.fill g frame)
+                (.setPaint g Color/BLACK)
+                (.setFont g (util/get-display-font :teko Font/BOLD 14))
+                (let [bounds (.getStringBounds (.getFont g) ^String text (.getFontRenderContext g))]
+                  (.drawString g ^String text (float (+ x (/ (- 46.0 (.getWidth bounds)) 2.0))) (float 13.0)))))]
+      (when master (badge 150 "MASTER" palette/amber))
+      (when synced (badge 100 (if bpm-only "BPM" "SYNC") (if bpm-only palette/amber palette/green))))
+    ;; The tempo itself, as large as the space allows.
+    (.setPaint g tempo-color)
+    (.setFont g (util/get-display-font :segment Font/PLAIN 42))
+    (.drawString g (subs tempo-string 0 4) (int 0) (int 60))
+    (.setFont g (util/get-display-font :segment Font/PLAIN 28))
+    (.drawString g (subs tempo-string 4) (int 134) (int 60))
+    ;; Pitch underneath, smaller.
+    (when pitch
+      (let [abs-pitch (Math/abs (double pitch))
+            sign      (if (< abs-pitch 0.025) " " (if (neg? pitch) "-" "+"))]
+        (.setPaint g palette/muted)
+        (.setFont g (util/get-display-font :teko Font/PLAIN 18))
+        (.drawString g (str sign (String/format java.util.Locale/ROOT "%.2f" (to-array [abs-pitch])) "%")
+                     (int 2) (int 78))))))
+
 (defn generic-media-image
   "Return an image that can be used as generic album artwork for the
   type of media being played in the specified player number."
@@ -620,72 +662,70 @@
         last-on-air    (atom nil)
         beat           (scaled-canvas s 55 5 (partial paint-beat n))
         last-beat      (atom nil)
-        player         (scaled-canvas s 56 56 (partial paint-player-number n))
+        player         (scaled-canvas (* s 0.7) 56 56 (partial paint-player-number n))
         last-playing   (atom nil)
-        time           (scaled-canvas s 140 40 (partial paint-time n false false))
+        time           (scaled-canvas (* s 0.7) 140 40 (partial paint-time n false false))
         last-time      (atom nil)
-        remain         (scaled-canvas s 140 40 (partial paint-time n true false))
+        remain         (scaled-canvas (* s 0.7) 140 40 (partial paint-time n true false))
         last-remain    (atom nil)
-        tempo          (scaled-canvas s 120 40 (partial paint-tempo n))
+        tempo          (scaled-canvas s 200 80 (partial paint-big-tempo n))
+        big-tempo      tempo
         last-tempo     (atom nil)
+        small-font     (let [^Font base (UIManager/getFont "Label.font")]
+                         (.deriveFont base (float (* s 10.5))))
         title-label    (seesaw/label :text "[track metadata not available]"
-                                     :font (Font. "sansserif" Font/ITALIC (scaled s 14)) :foreground palette/text)
-        artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/BOLD (scaled s 13))
+                                     :font (Font. "sansserif" Font/BOLD (scaled s 12)) :foreground palette/text)
+        artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/PLAIN (scaled s 11))
                                      :foreground palette/light-blue)
-        usb-name       (seesaw/label :id :usb-name :foreground palette/text :font text-font
+        usb-name       (seesaw/label :id :usb-name :foreground palette/muted :font small-font
                                      :text (if (opus-quad?)
                                              (first (opus-slot-state n))
                                              "Empty"))
         usb-gear       (seesaw/button :id :usb-gear :icon (prefs/gear-icon false) :enabled? (opus-quad?)
                                       :popup (partial slot-popup n :usb usb-name)
                                       :visible? (and (opus-quad?) (<= n num-opus-usb-slots)))
-        usb-label      (seesaw/label :id :usb-label :foreground palette/text :font text-font
+        usb-label      (seesaw/label :id :usb-label :foreground palette/muted :font small-font
                                      :text (if (opus-quad?)
                                              (if (> n num-opus-usb-slots) "" (str "USB " n ":"))
                                              "USB:"))
-        sd-name        (seesaw/label :id :sd-name :foreground palette/text :font text-font :text (if (opus-quad?) "" "Empty"))
+        sd-name        (seesaw/label :id :sd-name :foreground palette/muted :font small-font
+                                     :text (if (opus-quad?) "" "Empty"))
         sd-gear        (seesaw/button :id :sd-gear :icon (prefs/gear-icon false) :enabled? false
                                       :popup (partial slot-popup n :sd sd-name)
                                       :visible? false)
-        sd-label       (seesaw/label :id :sd-label :foreground palette/text :font text-font
+        sd-label       (seesaw/label :id :sd-label :foreground palette/muted :font small-font
                                      :text (if (opus-quad?) "" "SD:"))
         detail         (when @should-show-details (SharpWaveformDetailComponent. (int n)))
-        zoom-slider    (when @should-show-details
-                         (seesaw/slider :id :zoom :min 1 :max 32 :value (get @detail-zooms n 4)
-                                        :listen [:state-changed (fn [e]
-                                                                  (swap! detail-zooms assoc n (seesaw/value e))
-                                                                  (.setScale detail (seesaw/value e)))]))
-        zoom-label     (when @should-show-details (seesaw/label :id :zoom-label :text "Zoom" :font text-font))
-        mood-icon      (IconFontSwing/buildIcon FontAwesome/BOLT (float (* s 13.0)) palette/muted)
-        mood-label     (seesaw/label :id :mood-label :text "High" :foreground palette/text :font text-font
-                                     :icon mood-icon :halign :right :visible? false)
-        bank-icon      (IconFontSwing/buildIcon FontAwesome/SLIDERS (float (* s 13.0)) palette/muted)
-        bank-label     (seesaw/label :id :bank-label :text "Natural 2" :foreground palette/text :font text-font
-                                     :icon bank-icon :halign :right :visible? false)
-        ;; Each player is one full-width row: a compact block of track and playback information on
-        ;; the left, and the waveforms stretched across the rest of the row.
-        gap            (scaled s 4)
+        mood-icon      (IconFontSwing/buildIcon FontAwesome/BOLT (float (* s 10.5)) palette/muted)
+        mood-label     (seesaw/label :id :mood-label :text "High" :foreground palette/muted :font small-font
+                                     :icon mood-icon :visible? false)
+        bank-icon      (IconFontSwing/buildIcon FontAwesome/SLIDERS (float (* s 10.5)) palette/muted)
+        bank-label     (seesaw/label :id :bank-label :text "Natural 2" :foreground palette/muted :font small-font
+                                     :icon bank-icon :visible? false)
+        ;; Each player is one full-width row. A narrow block on the left leads with the tempo; the track
+        ;; details are small beneath it. The scrolling waveform takes the rest of the row, with the play
+        ;; position fixed under a center needle, and the whole-track overview runs underneath.
+        gap            (scaled s 3)
+        text-wmax      (str "growx, wmin 10, wmax " (scaled s 200))
         info           (mig/mig-panel
                         :background palette/black
-                        :constraints [(str "insets " gap ", gap " gap) "" ""]
+                        :constraints [(str "insets " gap ", gap " gap " " (scaled s 1)) "" ""]
                         :items [[player "spany 2, top"]
-                                [title-label (str "span 3, split 2, growx, wmin 10, wmax " (scaled s 400))]
-                                [mood-label "right"]
-                                [art "spany 2, top, wrap"]
-                                [artist-label (str "span 3, split 2, growx, wmin 10, wmax " (scaled s 400))]
-                                [bank-label "right, wrap"]
-                                [on-air "flowy, split 2, top"] [beat "top"]
-                                [time ""] [remain ""] [tempo "span, wrap"]
-                                [usb-gear "span, split 6, hidemode 3"] [usb-label ""]
-                                [usb-name (str "wmax " (scaled s 200) ", gapright " (scaled s 12))]
-                                [sd-gear "hidemode 3"] [sd-label ""] [sd-name (str "wmax " (scaled s 200))]])
+                                [title-label (str "span 2, " text-wmax ", wrap")]
+                                [artist-label (str "span 2, " text-wmax ", wrap")]
+                                [big-tempo "span, wrap"]
+                                [on-air "span, split 3, flowy"] [beat ""]
+                                [time "gapleft push"] [remain "wrap"]
+                                [mood-label "span, split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]
+                                [usb-gear "span, split 6, hidemode 3"] [usb-label ""] [usb-name (str "wmax " (scaled s 90))]
+                                [sd-gear "hidemode 3"] [sd-label ""] [sd-name (str "wmax " (scaled s 90))]])
+        _              (.setVisible ^JComponent art false)  ; Artwork is not shown in the compact rows.
         wave-panel     (mig/mig-panel
                         :background palette/black
-                        :constraints [(str "insets " gap ", gap " gap ", fill") "[grow]" ""]
+                        :constraints [(str "insets " gap ", gap 0, fill") "[grow]" ""]
                         :items (if detail
-                                 [[zoom-slider "split 2, growx"] [zoom-label "wrap"]
-                                  [detail (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 60) ", wrap")]
-                                  [preview (str "growx, wmin " (scaled s 300) ", height " (scaled s 56) "!")]]
+                                 [[detail (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 60) ", wrap")]
+                                  [preview (str "growx, wmin " (scaled s 300) ", height " (scaled s 40) "!")]]
                                  [[preview (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 56))]]))
         row            (seesaw/border-panel :id (keyword (str "player-" n))
                                             :background palette/black
@@ -743,8 +783,16 @@
 
     ;; Display the magnify cursor over the waveform detail component,
     ;; and open a standalone window on the waveform when it is clicked.
-    (.setCursor detail @magnify-cursor)
-    (seesaw/listen detail :mouse-clicked (fn [_] (open-waveform-window n detail)))
+    ;; The mouse wheel zooms the scrolling waveform in and out, remembered across rebuilds.
+    (when detail
+      (.setCursor detail @magnify-cursor)
+      (seesaw/listen detail :mouse-clicked (fn [_] (open-waveform-window n detail)))
+      (seesaw/listen detail :mouse-wheel-moved
+                     (fn [^java.awt.event.MouseWheelEvent e]
+                       (let [zoom (max 1 (min 32 (+ (.getScale ^SharpWaveformDetailComponent detail)
+                                                    (Integer/signum (.getWheelRotation e)))))]
+                         (swap! detail-zooms assoc n zoom)
+                         (.setScale ^SharpWaveformDetailComponent detail (int zoom))))))
 
     ;; Show the slot track loading menus on ordinary mouse presses on the buttons too.
     (seesaw/listen usb-gear
@@ -771,7 +819,7 @@
     (when-not (opus-quad?) (.addMountListener metadata-finder mount-listener))  ; React to media mounts and ejection.
 
     ;; Set the initial state of the interface.
-    (when detail (.setScale detail (seesaw/value zoom-slider)))
+    (when detail (.setScale ^SharpWaveformDetailComponent detail (int (get @detail-zooms n 3))))
     (update-metadata-labels (.getLatestMetadataFor metadata-finder (int n)) n title-label artist-label)
     (when-let [tag (.getLatestTrackAnalysisFor analysis-finder (int n) ".EXT" "PSSI")]
       (update-phrase-labels (.body tag) mood-label bank-label))
@@ -931,7 +979,7 @@
 (def ^:private max-info-share
   "The largest share of a row's width the information block may take
   when scaling up, so the waveforms always keep most of the row."
-  0.45)
+  0.28)
 
 (defn- visible-player-cells
   "Returns the cells of the players currently visible on the network.
