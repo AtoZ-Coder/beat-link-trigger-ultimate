@@ -1,6 +1,7 @@
 (ns beat-link-trigger.simulator
   "Provides shallow playback simulation when BLT is offline."
-  (:require [beat-link-trigger.util :as util]
+  (:require [beat-link-trigger.ui-scale :as ui-scale]
+            [beat-link-trigger.util :as util]
             [clojure.set :as set]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
@@ -10,13 +11,23 @@
            [org.deepsymmetry.beatlink.data BeatGrid CueList CueList$Entry SignatureUpdate TrackPositionUpdate
             WaveformPreviewComponent]
            [org.deepsymmetry.electro Metronome]
+           [java.awt Dimension Font Graphics2D GraphicsEnvironment]
            [java.awt.event MouseEvent]
-           [javax.swing JButton JCheckBox JFrame]))
+           [javax.swing JButton JCheckBox JComponent JFrame UIManager]))
 
 (defonce ^{:private true
            :doc "The open simulator windows, keyed by their UUID."}
   simulators
   (atom {}))
+
+(defonce ^{:private true
+           :doc "The single Playback Simulator window, which stacks one deck
+  panel per simulated player. Holds a map with the `:frame`, the
+  `:decks` panel, and the `:packed-size` the window had after it was
+  last packed, or `nil` when no simulators are open. Each simulator's
+  `:frame` entry is its deck panel within this window."}
+  host-window
+  (atom nil))
 
 (def ^:dynamic *closing-all*
   "Used during the process of closing all simulator windows due to going
@@ -178,7 +189,7 @@
          (swap! simulators dissoc uuid)
          (recompute-player-models)
          ((requiring-resolve 'beat-link-trigger.triggers/rebuild-all-device-status))
-         (JFrame/.dispose (:frame simulator)))))))
+         ((requiring-resolve 'beat-link-trigger.simulator/remove-deck!) (:frame simulator)))))))
 
 (defn- simulator-loop
   "The main loop of the daemon thread that sends shallow playback
@@ -302,9 +313,15 @@
   uuid, a boolean flag indicating we are drawing remaining time, the
   component being drawn, and the graphics context in which drawing is
   taking place."
-  [uuid remain c g]
+  [uuid remain c ^Graphics2D g]
   (when-let [player (get-in @simulators [uuid :player])]
-    ((requiring-resolve 'beat-link-trigger.players/paint-time) player remain true c g)))
+    (let [s              (double (get-in @simulators [uuid :scale] 1.0))
+          ^Graphics2D g2 (.create g)]
+      (try
+        (.scale g2 s s)
+        ((requiring-resolve 'beat-link-trigger.players/paint-time) player remain true c g2)
+        (finally
+          (.dispose g2))))))
 
 (defn build-simulator-panel
   "Creates the UI of the simulator window, once its basic configuration
@@ -348,8 +365,13 @@
                                           (update-tempo uuid)))])
               "width 150"]
              ["BPM:"]
-             [(seesaw/label :id :bpm :text "128.0")
-              "wrap"]
+             [(seesaw/label :id :bpm :text "128.0")]
+             [(seesaw/button :id :close :text "Close"
+                             :tip "Stop simulating this player and remove it from the window."
+                             :listen [:action-performed (fn [_]
+                                                          (when-let [f (get-in @simulators [uuid :close-fn])]
+                                                            (f)))])
+              "gapleft push, wrap"]
 
              ["Track:"]
              [(seesaw/combobox :id :track :model (track-menu-model)
@@ -363,7 +385,106 @@
              [" " "growx"]
              [remain-canvas "wrap"]
 
-             [(seesaw/border-panel :id :preview) "width 640, height 80, spanx, wrap"]])))
+             [(seesaw/border-panel :id :preview) "spanx, grow, push, wmin 400, width 640, hmin 80, wrap"]])))
+
+;; The Playback Simulator window. Every simulated player is a deck
+;; stacked in one resizable window. The decks share its height
+;; equally, so maximizing the window or adding and removing players
+;; makes each deck fill its share: the waveform stretches, and the
+;; time and tempo displays scale up to match.
+
+(def ^:private max-deck-scale
+  "The largest scale at which deck time and tempo displays are drawn."
+  3.0)
+
+(defn- scale-decks!
+  "Scales the time displays and tempo label of each deck to suit the
+  space it has been given, relative to its natural size."
+  []
+  (doseq [simulator (vals @simulators)]
+    (let [^JComponent panel (:frame simulator)
+          [nat-w nat-h]     (:natural simulator)]
+      (when (and panel nat-w (pos? (.getHeight panel)))
+        (let [fit (min (/ (.getWidth panel) (double nat-w)) (/ (.getHeight panel) (double nat-h)))
+              s   (max 1.0 (min max-deck-scale (/ (Math/floor (* 10.0 fit)) 10.0)))]
+          (when (not= s (:scale simulator))
+            (swap! simulators assoc-in [(:uuid simulator) :scale] s)
+            (doseq [^JComponent c (:time-canvases simulator)]
+              (.setPreferredSize c (Dimension. (int (Math/round (* 140.0 s))) (int (Math/round (* 40.0 s))))))
+            (let [^Font base (UIManager/getFont "Label.font")]
+              (seesaw/config! (seesaw/select panel [:#bpm])
+                              :font (.deriveFont base Font/BOLD (float (* (.getSize2D base) s)))))
+            (.revalidate panel)
+            (.repaint panel)))))))
+
+(defn- host-user-sized?
+  "Checks whether the user has maximized or resized the simulator
+  window away from the size we last packed it to."
+  [^JFrame frame]
+  (or (ui-scale/maximized? frame)
+      (let [packed (:packed-size @host-window)]
+        (and packed (not= packed (.getSize frame))))))
+
+(defn- fit-host!
+  "Lays the simulator window out again after a deck was added or
+  removed. Unless the user has sized the window themselves, it is
+  resized to hold the decks at their natural height, at least as wide
+  as a good share of the screen, and no larger than the screen."
+  []
+  (when-let [{:keys [^JFrame frame]} @host-window]
+    (.revalidate (.getContentPane frame))
+    (when-not (host-user-sized? frame)
+      (seesaw/pack! frame)
+      (let [bounds (.getMaximumWindowBounds (GraphicsEnvironment/getLocalGraphicsEnvironment))
+            width  (min (.width bounds) (max (.getWidth frame) (int (* 0.6 (.width bounds)))))
+            height (min (.height bounds) (.getHeight frame))]
+        (.setSize frame (int width) (int height))
+        (swap! host-window assoc :packed-size (.getSize frame))))
+    (.repaint frame)
+    (scale-decks!)))
+
+(defn- ensure-host!
+  "Returns the Playback Simulator window, creating it if needed."
+  ^JFrame []
+  (if-let [{:keys [frame]} @host-window]
+    frame
+    (let [^JFrame frame (seesaw/frame :title "Playback Simulator" :on-close :nothing)
+          decks         (seesaw/grid-panel :columns 1 :vgap 4)
+          timer         (doto (javax.swing.Timer. 120 (reify java.awt.event.ActionListener
+                                                        (actionPerformed [_this _] (scale-decks!))))
+                          (.setRepeats false))]
+      (seesaw/config! frame :content decks)
+      (.setMinimumSize frame (Dimension. 480 200))
+      (seesaw/listen frame :window-closing (fn [_]
+                                             (doseq [simulator (vals @simulators)]
+                                               ((:close-fn simulator)))))
+      (seesaw/listen frame :component-resized (fn [_] (.restart timer)))
+      (.addWindowStateListener frame (reify java.awt.event.WindowStateListener
+                                       (windowStateChanged [_this _] (.restart timer))))
+      (reset! host-window {:frame frame :decks decks})
+      (.setLocationRelativeTo frame @@(requiring-resolve 'beat-link-trigger.triggers/trigger-frame))
+      frame)))
+
+(defn- add-deck!
+  "Adds a simulator deck panel to the Playback Simulator window and
+  shows it."
+  [deck]
+  (let [frame (ensure-host!)]
+    (seesaw/add! (:decks @host-window) deck)
+    (fit-host!)
+    (seesaw/show! frame)))
+
+(defn remove-deck!
+  "Removes a closed simulator's deck panel from the Playback Simulator
+  window, closing the window when no decks are left."
+  [deck]
+  (when-let [{:keys [^JFrame frame decks]} @host-window]
+    (seesaw/remove! decks deck)
+    (if (empty? @simulators)
+      (do
+        (reset! host-window nil)
+        (.dispose frame))
+      (fit-host!))))
 
 (defn- create-simulator
   "Creates a new shallow playback simulator. Takes a reference to the
@@ -371,12 +492,11 @@
   possible device numbers already have simulators created for them."
   [simulate-item]
   (let [uuid          (java.util.UUID/randomUUID)
-        ^JFrame root  (seesaw/frame :title "Shallow Playback Simulator"
-                                    :on-close :nothing)
+        root          (atom nil)  ; Will hold the deck panel once it has been built.
         player        (choose-simulator-player)
         close-fn      (fn []
                         (when (get-in @simulators [uuid :playing])
-                          (seesaw/invoke-now (JButton/.doClick (seesaw/select root [:#play]))))
+                          (seesaw/invoke-now (JButton/.doClick (seesaw/select @root [:#play]))))
                         (swap! simulators assoc-in [uuid :closing] true)
                         (seesaw/config! simulate-item :enabled? true)
                         false)
@@ -387,7 +507,6 @@
                                      :paint (partial paint-time uuid true))
         created       (swap! simulators assoc uuid
                              {:uuid          uuid
-                              :frame         root
                               :partial       true
                               :player        player
                               :sync          false
@@ -395,21 +514,19 @@
                               :on-air        true
                               :playing       false
                               :pitch         1.0
+                              :scale         1.0
                               :time          0
                               :time-canvases [time-canvas remain-canvas]
                               :metronome     metronome
                               :close-fn      close-fn})]
     (.setTempo metronome (double (.toMillis java.util.concurrent.TimeUnit/MINUTES 1)))
-    (seesaw/config! root :content (build-simulator-panel uuid time-canvas remain-canvas))
+    (let [^JComponent deck (build-simulator-panel uuid time-canvas remain-canvas)
+          ^Dimension size  (.getPreferredSize deck)]
+      (reset! root deck)
+      (swap! simulators update uuid assoc :frame deck :natural [(.getWidth size) (.getHeight size)]))
     (recompute-player-models)
-    (set-simulation-data uuid (seesaw/selection (seesaw/select root [:#track])))
-    (seesaw/listen root :window-closing (fn [_] (close-fn)))
-    (seesaw/pack! root)
-    (.setLocationRelativeTo root @@(requiring-resolve 'beat-link-trigger.triggers/trigger-frame))
-    (let [offset (* 10 (- (count created) 3))]
-      (seesaw/move-by! root offset offset))
-    (.setResizable root false)
-    (seesaw/show! root)
+    (set-simulation-data uuid (seesaw/selection (seesaw/select @root [:#track])))
+    (add-deck! @root)
     ((requiring-resolve 'beat-link-trigger.triggers/rebuild-all-device-status))
     (when (= (count created) 1)
       ;; Start up our event-sending thread if it doesn't already exist.
