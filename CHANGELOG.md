@@ -18,7 +18,9 @@ This change log follows the conventions of
 
   Note that we don't test against this combination and still recommend that you choose to work with either Beat Link Trigger or ShowKontrol, but not both.
 - A new View menu zooms the whole interface (Zoom In, Zoom Out, Actual Size, with Cmd/Ctrl +, - and 0) and remembers the zoom between runs, plus a Maximize / Restore Window command.
-- The Player Status window can always be resized and maximized. Its player sections scale up or down to fill the window and pick the column count that makes them largest.
+- The Player Status window can always be resized and maximized. Players are stacked top to bottom as full-width rows, with details on the left and the waveforms stretched across the row, and the rows scale to fill the window.
+- Playback simulators now share one resizable Playback Simulator window, stacked one per player with a Close button each. Maximize it and every deck fills its share of the screen, with the waveform, time and tempo scaling up as you add or remove players.
+- View > Move to Display sends any open window to a chosen display, and Move to Next Display (Ctrl+Cmd+Right on Mac, Ctrl+Alt+Right elsewhere) cycles the front window between displays. Player Status and the Playback Simulator reopen on their last display, maximized if they were, falling back to the main display when it is not connected.
 
 ### Changed
 
