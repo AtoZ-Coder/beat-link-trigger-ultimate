@@ -27,7 +27,8 @@
             [seesaw.icon]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
-  (:import [java.awt Color Font Graphics2D Rectangle RenderingHints]
+  (:import [beat_link_trigger.waveform SharpWaveformPreviewComponent]
+           [java.awt Color Font Graphics2D Rectangle RenderingHints]
            [java.awt.event ItemEvent MouseEvent WindowEvent]
            [java.io File]
            [java.lang.ref SoftReference]
@@ -1139,7 +1140,7 @@
            cue-list       (su/read-cue-list track-root)
            beat-grid      (su/read-beat-grid track-root)
            song-structure (get-in (latest-show show) [:tracks signature :song-structure])
-           component      (WaveformPreviewComponent. preview (:duration metadata) cue-list)]
+           component      (SharpWaveformPreviewComponent. preview (:duration metadata) cue-list)]
        (.setBeatGrid component beat-grid)
        (.setOverlayPainter component (proxy [org.deepsymmetry.beatlink.data.OverlayPainter] []
                                        (paintOverlay [component graphics]

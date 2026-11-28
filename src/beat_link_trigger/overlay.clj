@@ -22,7 +22,8 @@
             [seesaw.chooser :as chooser]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
-  (:import [beat_link_trigger.tree_node ITemplateParent]
+  (:import [beat_link_trigger.waveform SharpWaveformDetailComponent SharpWaveformPreviewComponent]
+           [beat_link_trigger.tree_node ITemplateParent]
            [io.kaitai.struct ByteBufferKaitaiStream]
            [java.awt Color]
            [java.awt.image BufferedImage]
@@ -575,7 +576,7 @@
         cue-list (:cue-list samples)
         preview  (:preview samples)]
     (if (and preview cue-list)  ; Only try to render when the data we need is available.
-      (let [component (WaveformPreviewComponent. preview (get-in params [:track :duration]) cue-list)
+      (let [component (SharpWaveformPreviewComponent. preview (get-in params [:track :duration]) cue-list)
             min-size  (.getMinimumSize component)]
         (.setBounds component 0 0 (max width (.-width min-size)) (max height (.-height min-size)))
         (.setBackgroundColor component @wave-background-color)
@@ -611,7 +612,7 @@
           position (.getLatestPositionFor time-finder player)
           preview  (.getLatestPreviewFor waveform-finder player)]
       (if preview  ; Only try to render when there is a waveform preview available.
-        (let [component (WaveformPreviewComponent. preview track)
+        (let [component (SharpWaveformPreviewComponent. preview track)
               min-size  (.getMinimumSize component)]
           (.setBounds component 0 0 (max width (.-width min-size)) (max height (.-height min-size)))
           (.setBackgroundColor component @wave-background-color)
@@ -655,7 +656,7 @@
         ^BeatGrid beat-grid    (:beat-grid samples)
         ^WaveformDetail detail (:detail samples)]
     (if detail  ; Only try to render when there is a waveform detail available.
-      (let [component (WaveformDetailComponent. detail cue-list beat-grid)
+      (let [component (SharpWaveformDetailComponent. detail cue-list beat-grid)
             min-size  (.getMinimumSize component)]
         (.setBounds component 0 0 (max width (.-width min-size)) (max height (.-height min-size)))
         (.setBackgroundColor component @wave-background-color)
@@ -703,7 +704,7 @@
           position  (.getLatestPositionFor time-finder player)
           detail (.getLatestDetailFor waveform-finder player)]
       (if detail  ; Only try to render when there is a waveform detail available.
-        (let [component (WaveformDetailComponent. detail
+        (let [component (SharpWaveformDetailComponent. detail
                                                   (when track (.getCueList track))
                                                   (.getLatestBeatGridFor beatgrid-finder player))
               min-size  (.getMinimumSize component)]
