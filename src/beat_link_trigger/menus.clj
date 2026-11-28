@@ -226,16 +226,6 @@
                                  (seesaw/separator)])
                               [(seesaw/action :handler (fn [_] (help/show-user-guide))
                                               :name "User Guide (local)")
-                               logs/logs-action (seesaw/separator)
-                               (seesaw/action :handler (fn [_] (clojure.java.browse/browse-url zulip-chat-url))
-                                              :name "Discuss on Zulip (web)")
-                               (seesaw/action :handler (fn [_] (clojure.java.browse/browse-url project-home-url))
-                                              :name "Project Home (web)")
-                               (seesaw/separator)
-                               (seesaw/action :handler (fn [_] (report-issue))
-                                              :name (str "Report Issue (" (if (mail-supported?) "email" "web") ")"))]
-                              (when (mail-supported?)
-                                [(seesaw/separator)
-                                 (seesaw/action :handler (fn [_] (send-greeting))
-                                                :name "Greet Developer (email)")]))
+                               ;; Web and email items were removed so the menu works on an offline show network.
+                               logs/logs-action])
                :id :help-menu))

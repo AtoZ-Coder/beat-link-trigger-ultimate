@@ -825,7 +825,8 @@
   initialized."
   [^bytes buffer options]
   (let [{:keys [^java.net.InetAddress address ^String device-name ^int device-number ^int port]
-         :or   {address       (java.net.InetAddress/getLocalHost)
+         ;; Loopback avoids a hostname lookup, which can stall for seconds without DNS.
+         :or   {address       (java.net.InetAddress/getLoopbackAddress)
                 device-name   "Simulator"
                 device-number 1
                 port          50001}} options]

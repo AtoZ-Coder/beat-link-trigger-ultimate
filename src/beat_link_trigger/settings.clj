@@ -132,7 +132,7 @@
 
                                   [(seesaw/label :text "Carabiner Sync Mode:") "align right"]
                                   [(seesaw/combobox :id :carabiner-startup-mode
-                                                    :model ["Off" "Passive" "Triggers" "Full"]
+                                                    :model ["Off" "Passive" "Triggers"]
                                                     :selected-item (:carabiner-startup-mode defaults "Off")
                                                     :listen [:item-state-changed
                                                              (fn [^ItemEvent e]
@@ -143,10 +143,7 @@
                                                                         (assoc :carabiner-startup-mode mode)))
                                                                    (seesaw/config! [(seesaw/select root [:#sync-link])
                                                                                     (seesaw/select root [:#bar])]
-                                                                                   :enabled? (syncable mode))
-                                                                   (when (and (= mode "Full")
-                                                                              (not (carabiner/sending-status?)))
-                                                                     (carabiner/report-status-requirement root)))))])
+                                                                                   :enabled? (syncable mode)))))])
                                    "wrap"]
 
                                   [""]
@@ -241,15 +238,11 @@
         (.toFront window))))))
 
 (defn sanitize-startup-mode
-  "Called to make sure if the settings want us to enter full sync mode,
-  we are using a real player number. If not, display an explanatory
-  dialog and return Passive mode instead."
+  "Full sync mode, which made the players follow Ableton Link, has been
+  removed so BLT never changes player tempo. Settings saved with Full
+  fall back to Passive mode."
   [mode]
-  (if (or (carabiner/sending-status?) (not= :full mode))
-    mode
-    (do
-      (carabiner/report-status-requirement nil)
-      :passive)))
+  (if (= :full mode) :passive mode))
 
 (defn run-online-actions
   "Performs the actions the user has specified should happen when BLT
