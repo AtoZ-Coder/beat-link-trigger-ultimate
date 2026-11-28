@@ -4,6 +4,7 @@
   (:require [beat-link-trigger.logs :as logs]
             [beat-link-trigger.menus :as menus]
             [beat-link-trigger.mtc-window :as mtc-window]
+            [beat-link-trigger.network-log :as network-log]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.settings :as settings]
             [beat-link-trigger.triggers :as triggers]
@@ -38,7 +39,10 @@
   (seesaw/invoke-now
    (.setContextClassLoader (Thread/currentThread) @dynamic-class-loader)  ; This is getting reset somewhere.
    (triggers/start))
-  (mtc-window/restore-from-preferences))
+  (mtc-window/restore-from-preferences)
+  ;; Open Player Status right away, in front. It shows that players are offline until they appear.
+  (when (triggers/player-status-on-launch?)
+    (triggers/show-player-status)))
 
 (defn start
   "Set up logging, set up our user interface look-and-feel, then make
@@ -50,6 +54,7 @@
    (start {}))
   ([{:keys [offline reset config] :as options}]
    (logs/init-logging)
+   (network-log/install-appender)  ; Feed the Network Activity window.
    (timbre/info "Beat Link Trigger starting.")
 
    ;; Set up a dynamic class loader so that users can add new jars or Maven dependencies for their
