@@ -64,8 +64,9 @@ TIP: If you are using a mixer that doesn’t support the channels-on-air feature
 == Resizing, Maximizing, and Zooming
 
 You can resize or maximize the Player Status window to suit any screen.
-Once it is bigger or smaller than its natural size, the player sections are scaled to fill the window, and arranged in whichever number of columns makes them largest.
-(If you have set `:player-status-columns` in the trigger globals, that column count is always used.)
+Each player is a full-width row, stacked top to bottom: track and playback details on the left, and the waveforms stretched across the rest of the row.
+Once the window is bigger or smaller than its natural size, the rows share its height equally and scale to fill it, so two, three or four players always use the whole screen.
+(If you want players side by side instead, set `:player-status-columns` in the trigger globals.)
 Restoring the window to its earlier size returns it to its natural layout.
 
 To scale the whole interface, use menu:View[Zoom In], menu:View[Zoom Out], and menu:View[Actual Size] in the Triggers or Show windows, or their keyboard shortcuts kbd:[Cmd+=], kbd:[Cmd+-] and kbd:[Cmd+0] (kbd:[Ctrl] instead of kbd:[Cmd] on Windows and Linux), which also work while the Player Status window is in front.

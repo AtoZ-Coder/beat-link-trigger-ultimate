@@ -612,8 +612,7 @@
   (let [s              (double scale)
         text-font      (let [^Font base (UIManager/getFont "Label.font")]
                          (.deriveFont base (float (* s 13.0))))
-        text-width     (str "width " (scaled s 280) "!")
-        art            (scaled-canvas s 80 80 (partial paint-art n))
+        art            (scaled-canvas (* s 0.7) 80 80 (partial paint-art n))  ; Drawn at 80 pixels, shown at 56.
         preview        (SharpWaveformPreviewComponent. (int n))
         on-air         (scaled-canvas s 55 20 (partial paint-on-air n))
         last-on-air    (atom nil)
@@ -661,26 +660,35 @@
         bank-icon      (IconFontSwing/buildIcon FontAwesome/SLIDERS (float (* s 13.0)) Color/white)
         bank-label     (seesaw/label :id :bank-label :text "Natural 2" :foreground :white :font text-font
                                      :icon bank-icon :halign :right :visible? false)
-        row            (mig/mig-panel
-                        :id (keyword (str "player-" n))
-                        :background (Color/BLACK)
-                        :items (concat [[title-label (str text-width ", push, span 3, split 2")]
-                                        [mood-label "right"]
-                                        [art "right, spany 4, wrap, hidemode 2"]
-                                        [artist-label (str text-width ", span 3, split 2")]
-                                        [bank-label "right, wrap unrelated"]
-                                        [usb-gear "split 2, right"] [usb-label "right"]
-                                        [usb-name (str text-width ", span 2, wrap")]
-                                        [sd-gear "split 2, right"] [sd-label "right"]
-                                        [sd-name (str text-width ", span 2, wrap")]]
-                                       (when @should-show-details
-                                         [[zoom-slider "span 4, grow, split 2"] [zoom-label "wrap"]
-                                          [detail (str "span, grow, wrap, hidemode 3, hmin " (scaled s 92))]])
-                                       [[on-air "flowy, split 2, bottom"]
-                                        [beat "bottom"] [time ""] [remain ""] [tempo "wrap"]
-                                        [player "left, bottom"]
-                                        [preview (str "width " (scaled s 408) "!, height " (scaled s 56)
-                                                      "!, right, bottom, span")]]))
+        ;; Each player is one full-width row: a compact block of track and playback information on
+        ;; the left, and the waveforms stretched across the rest of the row.
+        gap            (scaled s 4)
+        info           (mig/mig-panel
+                        :background Color/BLACK
+                        :constraints [(str "insets " gap ", gap " gap) "" ""]
+                        :items [[player "spany 2, top"]
+                                [title-label (str "span 3, split 2, growx, wmin 10, wmax " (scaled s 400))]
+                                [mood-label "right"]
+                                [art "spany 2, top, wrap"]
+                                [artist-label (str "span 3, split 2, growx, wmin 10, wmax " (scaled s 400))]
+                                [bank-label "right, wrap"]
+                                [on-air "flowy, split 2, top"] [beat "top"]
+                                [time ""] [remain ""] [tempo "span, wrap"]
+                                [usb-gear "span, split 6, hidemode 3"] [usb-label ""]
+                                [usb-name (str "wmax " (scaled s 200) ", gapright " (scaled s 12))]
+                                [sd-gear "hidemode 3"] [sd-label ""] [sd-name (str "wmax " (scaled s 200))]])
+        wave-panel     (mig/mig-panel
+                        :background Color/BLACK
+                        :constraints [(str "insets " gap ", gap " gap ", fill") "[grow]" ""]
+                        :items (if detail
+                                 [[zoom-slider "split 2, growx"] [zoom-label "wrap"]
+                                  [detail (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 60) ", wrap")]
+                                  [preview (str "growx, wmin " (scaled s 300) ", height " (scaled s 56) "!")]]
+                                 [[preview (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 56))]]))
+        row            (seesaw/border-panel :id (keyword (str "player-" n))
+                                            :background Color/BLACK
+                                            :west info
+                                            :center wave-panel)
         md-listener    (reify TrackMetadataListener
                          (metadataChanged [_this md-update]
                            (when (= n (.player md-update))
@@ -726,6 +734,10 @@
                              (when label
                                (seesaw/invoke-later
                                  (seesaw/config! label :text (media-description slot-reference)))))))]
+
+    ;; Separate the stacked rows, and remember the information block so the window can tell how wide it is.
+    (.setBorder ^JComponent row (javax.swing.BorderFactory/createMatteBorder 0 0 1 0 Color/DARK_GRAY))
+    (.putClientProperty ^JComponent row ::info info)
 
     ;; Display the magnify cursor over the waveform detail component,
     ;; and open a standalone window on the waveform when it is clicked.
@@ -845,11 +857,11 @@
 (defn- default-column-calculator
   "The function to use to calculate the number of columns the player
   status window should have if the user hasn't expressed their own
-  preferences via the `:player-status-columns` trigger global. Use a
-  single column until we exceed two players, then two columns until we
-  exceed four players."
-  [num-players]
-  (inc (quot (dec num-players) 2)))
+  preferences via the `:player-status-columns` trigger global. Players
+  are always stacked top to bottom in full-width rows, so this is one
+  column."
+  [_num-players]
+  1)
 
 (defn- player-columns
   "Determine how many columns the player status window should have,
@@ -889,11 +901,11 @@
 ;; How the Player Status window chooses columns and scale.
 ;;
 ;; When the window is at the size it packs to, cells are drawn at the
-;; interface zoom factor and arranged by `player-columns`. Once the
-;; user resizes or maximizes the window, cells are rebuilt at whatever
-;; scale, and arranged in whatever number of columns, fills the window
-;; best. A column count set through `:player-status-columns` is always
-;; honored.
+;; interface zoom factor and stacked in one column (unless the user set
+;; `:player-status-columns`). Once the user resizes or maximizes the
+;; window, the rows share its height equally and are rebuilt at the
+;; scale that fills it: taller rows get larger text and displays,
+;; while the waveforms stretch across whatever width is left.
 
 (def ^:private min-fit-scale
   "The smallest scale at which cells will be drawn to fit a small
@@ -902,7 +914,12 @@
 
 (def ^:private max-fit-scale
   "The largest scale at which cells will be drawn to fill a big window."
-  4.0)
+  3.0)
+
+(def ^:private max-info-share
+  "The largest share of a row's width the information block may take
+  when scaling up, so the waveforms always keep most of the row."
+  0.45)
 
 (defn- visible-player-cells
   "Returns the cells of the players currently visible on the network.
@@ -919,15 +936,10 @@
 (defn- players-present
   "Builds a grid to contain the cells of the players which are
   currently visible on the network, and if there are none, to contain
-  the no-players indicator. By default, if there are two or fewer
-  players, the grid will have a single column, which is friendlier to
-  the smaller screens that are often available front of house. If
-  there are four or fewer, which will be the case for setups prior to
-  the CDJ-3000 and DJM-V10, then the grid will have two columns. And
-  if there are more than four players, the grid will have three
-  columns. The user can override this default logic by setting a value
-  under the key `:player-status-columns` in the trigger globals, and a
-  resized window passes in the column count that fits it best."
+  the no-players indicator. Players are stacked top to bottom, one
+  full-width row each, sharing the height equally. The user can ask
+  for more columns by setting a value under the key
+  `:player-status-columns` in the trigger globals."
   [visible no-players columns]
   (let [grid (seesaw/grid-panel :id :players :background Color/BLACK
                                 :columns (max 1 (int (or columns (player-columns visible)))))]
@@ -992,7 +1004,11 @@
                             (when old-chan (>!! old-chan :done))
                             (swap! state assoc :scale scale :chan chan :cells cells
                                    :natural [(max 1.0 (/ (.getWidth size) scale))
-                                             (max 1.0 (/ (.getHeight size) scale))])))
+                                             (max 1.0 (/ (.getHeight size) scale))]
+                                   :natural-info-w (if-let [^JComponent info (.getClientProperty
+                                                                              ^JComponent (first cells) ::info)]
+                                                     (max 1.0 (/ (.getWidth (.getPreferredSize info)) scale))
+                                                     1.0))))
           show-grid!    (fn [visible columns]
                           (swap! state assoc :columns columns)
                           (seesaw/config! root :content (seesaw/scrollable
@@ -1017,16 +1033,17 @@
                             (if (or (zero? n) (< avail-w 50) (< avail-h 50))
                               (show-grid! visible nil)
                               (let [[nat-w nat-h] (:natural @state)
-                                    forced        (user-columns visible)
+                                    forced        (or (user-columns visible) 1)
+                                    info-cap      (/ (* max-info-share avail-w) (double (:natural-info-w @state)))
                                     [fit _]       (best-fit n nat-w nat-h avail-w avail-h forced)
-                                    scale         (fit-scale fit)]
+                                    scale         (fit-scale (min fit info-cap))]
                                 (when (> (Math/abs (- scale (double (:scale @state)))) 0.001)
                                   (build-cells! scale))
                                 ;; The natural size is only an estimate until cells are built at this scale,
                                 ;; so shrink a step if the new cells turn out not to fit.
                                 (let [[nat-w nat-h] (:natural @state)
                                       [refit cols]  (best-fit n nat-w nat-h avail-w avail-h forced)
-                                      rescale       (fit-scale refit)]
+                                      rescale       (fit-scale (min refit info-cap))]
                                   (when (< rescale (:scale @state))
                                     (build-cells! rescale))
                                   (show-grid! (visible-player-cells (:cells @state)) cols))))))
