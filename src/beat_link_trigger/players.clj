@@ -1,8 +1,7 @@
 (ns beat-link-trigger.players
   "Provides the user interface for seeing the status of active
-  players, as well as telling players to load tracks."
+  players."
   (:require [beat-link-trigger.prefs :as prefs]
-            [beat-link-trigger.track-loader :as track-loader]
             [beat-link-trigger.simulator :as simulator]
             [beat-link-trigger.util :as util]
             [clojure.core.async :as async :refer [<! >!!]]
@@ -27,8 +26,7 @@
            [jiconfont.swing IconFontSwing]))
 
 (defonce ^{:private true
-           :doc "Holds the frame allowing the user to view player state
-  and instruct them to load tracks."}
+           :doc "Holds the frame allowing the user to view player state."}
   player-window (atom nil))
 
 (defonce ^{:private true
@@ -539,23 +537,18 @@
   "Returns the actions that should be in a popup menu for a particular
   player media slot. Arguments are the player number, slot
   keyword (`:usb` or `:sd`), and the event triggering the popup."
-  [n slot label e]
-  (when (seesaw/config e :enabled?)
-    (let [slot           (case slot
-                             :usb CdjStatus$TrackSourceSlot/USB_SLOT
-                             :sd  CdjStatus$TrackSourceSlot/SD_SLOT)
-          slot-reference (SlotReference/getSlotReference (int n) slot)]
-      (if (opus-quad?)
-        (filter identity
-                [(seesaw/action :handler (fn [_] (mount-media n label))
-                                :name "Attach Metadata Archive")
-                 (when (.findArchive opus-provider n)
-                   (seesaw/action :handler (fn [_]
-                                             (.attachMetadataArchive opus-provider nil n)
-                                             (update-opus-slot-label n label))
-                                  :name "Remove Metadata Archive"))])
-        [(seesaw/action :handler (fn [_] (track-loader/show-dialog slot-reference))
-                        :name "Load Track from Here on a Player")]))))
+  [n _slot label e]
+  ;; Remotely loading tracks into players has been removed, so only the
+  ;; Opus Quad metadata archive actions remain.
+  (when (and (seesaw/config e :enabled?) (opus-quad?))
+    (filter identity
+            [(seesaw/action :handler (fn [_] (mount-media n label))
+                            :name "Attach Metadata Archive")
+             (when (.findArchive opus-provider n)
+               (seesaw/action :handler (fn [_]
+                                         (.attachMetadataArchive opus-provider nil n)
+                                         (update-opus-slot-label n label))
+                              :name "Remove Metadata Archive"))])))
 
 (defn- handle-preview-move
   "Mouse movement listener for a wave preview component; shows a tool
@@ -603,7 +596,7 @@
                                              "Empty"))
         usb-gear       (seesaw/button :id :usb-gear :icon (prefs/gear-icon false) :enabled? (opus-quad?)
                                       :popup (partial slot-popup n :usb usb-name)
-                                      :visible? (or (not opus-quad?) (<= n num-opus-usb-slots)))
+                                      :visible? (and (opus-quad?) (<= n num-opus-usb-slots)))
         usb-label      (seesaw/label :id :usb-label :foreground :white
                                      :text (if (opus-quad?)
                                              (if (> n num-opus-usb-slots) "" (str "USB " n ":"))
@@ -611,7 +604,7 @@
         sd-name        (seesaw/label :id :sd-name :foreground :white :text (if (opus-quad?) "" "Empty"))
         sd-gear        (seesaw/button :id :sd-gear :icon (prefs/gear-icon false) :enabled? false
                                       :popup (partial slot-popup n :sd sd-name)
-                                      :visible? (not (opus-quad?)))
+                                      :visible? false)
         sd-label       (seesaw/label :id :sd-label :foreground :white
                                      :text (if (opus-quad?) "" "SD:"))
         detail         (when @should-show-details (WaveformDetailComponent. (int n)))
@@ -673,7 +666,7 @@
                              (when button
                                (seesaw/invoke-later
                                  (prefs/update-gear-button button true)
-                                 (seesaw/config! button :enabled? true)
+                                 (seesaw/config! button :enabled? (opus-quad?))
                                  (seesaw/config! label :text (media-description slot-reference))))))
                          (mediaUnmounted [_this slot-reference]
                            (let [[button label] (slot-elems slot-reference)]
