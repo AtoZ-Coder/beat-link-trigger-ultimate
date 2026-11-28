@@ -11,6 +11,7 @@
             [beat-link-trigger.logs :as logs]
             [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.menus :as menus]
+            [beat-link-trigger.mixer-window :as mixer-window]
             [beat-link-trigger.mtc-window :as mtc-window]
             [beat-link-trigger.nrepl :as nrepl]
             [beat-link-trigger.players :as players]
@@ -1509,6 +1510,8 @@
                                                  (seesaw/separator)
                                                  (seesaw/action :handler (fn [_] (mtc-window/show-window))
                                                                 :name "MIDI Timecode Output")
+                                                 (seesaw/action :handler (fn [_] (mixer-window/show-window))
+                                                                :name "Mixer")
                                                  @carabiner-action @overlay-server-action @nrepl-action]
                                          :id :network-menu)
                             (ui-scale/build-view-menu)
