@@ -10,6 +10,7 @@
             [beat-link-trigger.show :as show]
             [beat-link-trigger.show-util :as su :refer [in-show-ns]]
             [beat-link-trigger.triggers :as triggers]
+            [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util :refer [in-core-ns in-triggers-ns]]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -200,7 +201,9 @@
      (seesaw/invoke-now
        (seesaw/native!) ; Adopt as native a look-and-feel as possible.
        (System/setProperty "apple.laf.useScreenMenuBar" "false") ; Except put menus in frames.
+       (ui-scale/apply-saved-zoom)  ; Restore the interface zoom before the look and feel is installed.
        (prefs/set-ui-theme)
+       (ui-scale/install-global-keys)  ; Zoom and maximize shortcuts for windows without menu bars.
 
        ;; Use our dynamic class loader on the Swing thread too.
        (.setContextClassLoader (Thread/currentThread) cl))
