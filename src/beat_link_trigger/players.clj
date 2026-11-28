@@ -3,6 +3,7 @@
   players."
   (:require [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.simulator :as simulator]
+            [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [clojure.core.async :as async :refer [<! >!!]]
             [clojure.java.io :as io]
@@ -11,10 +12,11 @@
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
-  (:import [java.awt Color Font Graphics2D RenderingHints]
+  (:import [beat_link_trigger.waveform SharpWaveformDetailComponent SharpWaveformPreviewComponent]
+           [java.awt Color Dimension Font Graphics2D RenderingHints]
            [java.awt.event MouseEvent WindowEvent]
            [javax.imageio ImageIO]
-           [javax.swing JFrame JLabel]
+           [javax.swing JComponent JFrame JLabel UIManager]
            [org.deepsymmetry.beatlink CdjStatus CdjStatus$TrackSourceSlot CdjStatus$TrackType
             DeviceAnnouncement DeviceAnnouncementListener DeviceFinder DeviceUpdate
             LifecycleListener MediaDetailsListener VirtualCdj]
@@ -157,15 +159,46 @@
        (when-let [^CdjStatus status (.getLatestStatusFor virtual-cdj (int n))]
          (.isPlaying status))))
 
+(defn- scaled
+  "Scales a size in pixels by the factor `s`, rounding to an integer."
+  [s n]
+  (int (Math/round (* (double s) (double n)))))
+
+(defn- canvas-scale
+  "Returns the scale factor at which a canvas created by
+  `scaled-canvas` draws, or 1.0 for any other component."
+  ^double [^JComponent c]
+  (double (or (.getClientProperty c ::scale) 1.0)))
+
+(defn- scaled-canvas
+  "Creates a canvas whose painting function was written for a component
+  of `w` by `h` pixels, sized and drawn at scale factor `s` so it can
+  grow and shrink with the Player Status window. The paint function
+  sees the original coordinate system."
+  [s w h paint-fn]
+  (let [s      (double s)
+        canvas (seesaw/canvas :size [(scaled s w) :by (scaled s h)] :opaque? false
+                              :paint (fn [c ^Graphics2D g]
+                                       (let [^Graphics2D g2 (.create g)]
+                                         (try
+                                           (.setRenderingHint g2 RenderingHints/KEY_INTERPOLATION
+                                                              RenderingHints/VALUE_INTERPOLATION_BILINEAR)
+                                           (.scale g2 s s)
+                                           (paint-fn c g2)
+                                           (finally
+                                             (.dispose g2))))))]
+    (.putClientProperty ^JComponent canvas ::scale s)
+    canvas))
+
 (defn- paint-player-number
   "Draws the player number being monitored by a row, updating the
   color to reflect its play state. Arguments are the player number,
   the component being drawn, and the graphics context in which drawing
   is taking place."
   [n c ^Graphics2D g]
-  (let [w       (double (seesaw/width c))
+  (let [w       (/ (double (seesaw/width c)) (canvas-scale c))
         center  (/ w 2.0)
-        h       (double (seesaw/height c))
+        h       (/ (double (seesaw/height c)) (canvas-scale c))
         outline (java.awt.geom.RoundRectangle2D$Double. 1.0 1.0 (- w 2.0) (- h 2.0) 10.0 10.0)]
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setStroke g (java.awt.BasicStroke. 2.0))
@@ -200,9 +233,9 @@
   number, the component being drawn, and the graphics context in which
   drawing is taking place."
   [n c ^Graphics2D g]
-  (let [w       (double (seesaw/width c))
+  (let [w       (/ (double (seesaw/width c)) (canvas-scale c))
         center  (/ w 2.0)
-        h       (double (seesaw/height c))
+        h       (/ (double (seesaw/height c)) (canvas-scale c))
         outline (java.awt.geom.RoundRectangle2D$Double. 1.0 1.0 (- w 2.0) (- h 2.0) 10.0 10.0)]
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setStroke g (java.awt.BasicStroke. 2.0))
@@ -435,7 +468,7 @@
   (if-let [^JFrame existing (get @waveform-windows n)]
     (.toFront existing)  ; Already open, just bring to front.
     (let [key          (keyword (str "waveform-detail-" n)) ; Not open yet, so create.
-          wave         (WaveformDetailComponent. n)
+          wave         (SharpWaveformDetailComponent. n)
           zoom-slider  (seesaw/slider :id :zoom :min 1 :max 32 :value 2
                                       :listen [:state-changed #(.setScale wave (seesaw/value %))])
           zoom-panel   (seesaw/border-panel :background Color/black
@@ -570,74 +603,84 @@
     (str media-name (util/media-contents details))))
 
 (defn- create-player-cell
-  "Create a cell for a player, given the shutdown channel and the player
-  number this row is supposed to display."
-  [shutdown-chan n]
-  (let [art            (seesaw/canvas :size [80 :by 80] :opaque? false :paint (partial paint-art n))
-        preview        (WaveformPreviewComponent. (int n))
-        on-air         (seesaw/canvas :size [55 :by 20] :opaque? false :paint (partial paint-on-air n))
+  "Create a cell for a player, given the shutdown channel, the scale
+  factor at which to draw the cell, an atom holding the waveform detail
+  zoom chosen for each player (so it survives the cell being rebuilt
+  at a new scale), and the player number this row is supposed to
+  display."
+  [shutdown-chan scale detail-zooms n]
+  (let [s              (double scale)
+        text-font      (let [^Font base (UIManager/getFont "Label.font")]
+                         (.deriveFont base (float (* s 13.0))))
+        text-width     (str "width " (scaled s 280) "!")
+        art            (scaled-canvas s 80 80 (partial paint-art n))
+        preview        (SharpWaveformPreviewComponent. (int n))
+        on-air         (scaled-canvas s 55 20 (partial paint-on-air n))
         last-on-air    (atom nil)
-        beat           (seesaw/canvas :size [55 :by 5] :opaque? false :paint (partial paint-beat n))
+        beat           (scaled-canvas s 55 5 (partial paint-beat n))
         last-beat      (atom nil)
-        player         (seesaw/canvas :size [56 :by 56] :opaque? false :paint (partial paint-player-number n))
+        player         (scaled-canvas s 56 56 (partial paint-player-number n))
         last-playing   (atom nil)
-        time           (seesaw/canvas :size [140 :by 40] :opaque? false :paint (partial paint-time n false false))
+        time           (scaled-canvas s 140 40 (partial paint-time n false false))
         last-time      (atom nil)
-        remain         (seesaw/canvas :size [140 :by 40] :opaque? false :paint (partial paint-time n true false))
+        remain         (scaled-canvas s 140 40 (partial paint-time n true false))
         last-remain    (atom nil)
-        tempo          (seesaw/canvas :size [120 :by 40] :opaque? false :paint (partial paint-tempo n))
+        tempo          (scaled-canvas s 120 40 (partial paint-tempo n))
         last-tempo     (atom nil)
         title-label    (seesaw/label :text "[track metadata not available]"
-                                     :font (Font. "sansserif" Font/ITALIC 14) :foreground Color/yellow)
-        artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/BOLD 13) :foreground Color/green)
-        usb-name       (seesaw/label :id :usb-name :foreground :white
+                                     :font (Font. "sansserif" Font/ITALIC (scaled s 14)) :foreground Color/yellow)
+        artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/BOLD (scaled s 13))
+                                     :foreground Color/green)
+        usb-name       (seesaw/label :id :usb-name :foreground :white :font text-font
                                      :text (if (opus-quad?)
                                              (first (opus-slot-state n))
                                              "Empty"))
         usb-gear       (seesaw/button :id :usb-gear :icon (prefs/gear-icon false) :enabled? (opus-quad?)
                                       :popup (partial slot-popup n :usb usb-name)
                                       :visible? (and (opus-quad?) (<= n num-opus-usb-slots)))
-        usb-label      (seesaw/label :id :usb-label :foreground :white
+        usb-label      (seesaw/label :id :usb-label :foreground :white :font text-font
                                      :text (if (opus-quad?)
                                              (if (> n num-opus-usb-slots) "" (str "USB " n ":"))
                                              "USB:"))
-        sd-name        (seesaw/label :id :sd-name :foreground :white :text (if (opus-quad?) "" "Empty"))
+        sd-name        (seesaw/label :id :sd-name :foreground :white :font text-font :text (if (opus-quad?) "" "Empty"))
         sd-gear        (seesaw/button :id :sd-gear :icon (prefs/gear-icon false) :enabled? false
                                       :popup (partial slot-popup n :sd sd-name)
                                       :visible? false)
-        sd-label       (seesaw/label :id :sd-label :foreground :white
+        sd-label       (seesaw/label :id :sd-label :foreground :white :font text-font
                                      :text (if (opus-quad?) "" "SD:"))
-        detail         (when @should-show-details (WaveformDetailComponent. (int n)))
+        detail         (when @should-show-details (SharpWaveformDetailComponent. (int n)))
         zoom-slider    (when @should-show-details
-                         (seesaw/slider :id :zoom :min 1 :max 32 :value 4
+                         (seesaw/slider :id :zoom :min 1 :max 32 :value (get @detail-zooms n 4)
                                         :listen [:state-changed (fn [e]
+                                                                  (swap! detail-zooms assoc n (seesaw/value e))
                                                                   (.setScale detail (seesaw/value e)))]))
-        zoom-label     (when @should-show-details (seesaw/label :id :zoom-label :text "Zoom"))
-        mood-icon      (IconFontSwing/buildIcon FontAwesome/BOLT 13.0 Color/white)
-        mood-label     (seesaw/label :id :mood-label :text "High" :foreground :white
+        zoom-label     (when @should-show-details (seesaw/label :id :zoom-label :text "Zoom" :font text-font))
+        mood-icon      (IconFontSwing/buildIcon FontAwesome/BOLT (float (* s 13.0)) Color/white)
+        mood-label     (seesaw/label :id :mood-label :text "High" :foreground :white :font text-font
                                      :icon mood-icon :halign :right :visible? false)
-        bank-icon      (IconFontSwing/buildIcon FontAwesome/SLIDERS 13.0 Color/white)
-        bank-label     (seesaw/label :id :bank-label :text "Natural 2" :foreground :white
+        bank-icon      (IconFontSwing/buildIcon FontAwesome/SLIDERS (float (* s 13.0)) Color/white)
+        bank-label     (seesaw/label :id :bank-label :text "Natural 2" :foreground :white :font text-font
                                      :icon bank-icon :halign :right :visible? false)
         row            (mig/mig-panel
                         :id (keyword (str "player-" n))
                         :background (Color/BLACK)
-                        :items (concat [[title-label "width 280!, push, span 3, split 2"]
+                        :items (concat [[title-label (str text-width ", push, span 3, split 2")]
                                         [mood-label "right"]
                                         [art "right, spany 4, wrap, hidemode 2"]
-                                        [artist-label "width 280!, span 3, split 2"]
+                                        [artist-label (str text-width ", span 3, split 2")]
                                         [bank-label "right, wrap unrelated"]
                                         [usb-gear "split 2, right"] [usb-label "right"]
-                                        [usb-name "width 280!, span 2, wrap"]
+                                        [usb-name (str text-width ", span 2, wrap")]
                                         [sd-gear "split 2, right"] [sd-label "right"]
-                                        [sd-name "width 280!, span 2, wrap"]]
+                                        [sd-name (str text-width ", span 2, wrap")]]
                                        (when @should-show-details
                                          [[zoom-slider "span 4, grow, split 2"] [zoom-label "wrap"]
-                                          [detail "span, grow, wrap, hidemode 3"]])
+                                          [detail (str "span, grow, wrap, hidemode 3, hmin " (scaled s 92))]])
                                        [[on-air "flowy, split 2, bottom"]
                                         [beat "bottom"] [time ""] [remain ""] [tempo "wrap"]
                                         [player "left, bottom"]
-                                        [preview "width 408!, height 56!, right, bottom, span"]]))
+                                        [preview (str "width " (scaled s 408) "!, height " (scaled s 56)
+                                                      "!, right, bottom, span")]]))
         md-listener    (reify TrackMetadataListener
                          (metadataChanged [_this md-update]
                            (when (= n (.player md-update))
@@ -759,14 +802,13 @@
     row))
 
 (defn- create-player-cells
-  "Creates the cells for each visible player in the Player Status
-  window. A value will be delivered to `shutdown-chan` when the window
-  is closed, telling the row to unregister any event listeners and
-  exit any animation loops. The `no-players` widget should be made
-  visible when the last player disappears, and invisible when the
-  first one appears, to alert the user what is going on."
-  [shutdown-chan]
-  (map (partial create-player-cell shutdown-chan) (range 1 7)))
+  "Creates the cells for each possible player in the Player Status
+  window, drawn at the specified scale factor. A value will be
+  delivered to `shutdown-chan` when the window is closed, or the cells
+  are replaced by a set at a different scale, telling the row to
+  unregister any event listeners and exit any animation loops."
+  [shutdown-chan scale detail-zooms]
+  (mapv (partial create-player-cell shutdown-chan scale detail-zooms) (range 1 7)))
 
 (defn- make-window-visible
   "Ensures that the Player Status window is in front, not too far off
@@ -844,80 +886,206 @@
           default-columns))
       default-columns)))
 
-(defn- players-present
-  "Builds a grid to contain only the players which are currently visible
-  on the netowrk, and if there are none, to contain the no-players
-  indicator. If there are two or fewer players, the grid will have a
-  single column, which is friendlier to the smaller screens that are
-  often available front of house. If there ae four or fewer, which
-  will be the case for setups prior to the CDJ-3000 and DJM-V10, then
-  the grid will have two columns. And if there are more than four
-  players, the grid will have three columns. The user can override
-  this default logic by setting a value under the key
-  `:player-status-columns` in the trigger globals.
+;; How the Player Status window chooses columns and scale.
+;;
+;; When the window is at the size it packs to, cells are drawn at the
+;; interface zoom factor and arranged by `player-columns`. Once the
+;; user resizes or maximizes the window, cells are rebuilt at whatever
+;; scale, and arranged in whatever number of columns, fills the window
+;; best. A column count set through `:player-status-columns` is always
+;; honored.
 
+(def ^:private min-fit-scale
+  "The smallest scale at which cells will be drawn to fit a small
+  window. Below this the window scrolls instead."
+  0.6)
+
+(def ^:private max-fit-scale
+  "The largest scale at which cells will be drawn to fill a big window."
+  4.0)
+
+(defn- visible-player-cells
+  "Returns the cells of the players currently visible on the network.
   Also updates the USB/SD labels in case the device is an XDJ-XZ,
   which has two USB slots instead. If we are in Opus Quad mode, the
   labels will already be in the right state."
-  [_ players no-players]
-  (let [visible-players (keep-indexed (fn [index player]
-                                        (when-let [device (.getLatestAnnouncementFrom device-finder (inc index))]
-                                          (when-not (opus-quad?) (update-slot-labels player device))
-                                          player))
-                                      players)
-        grid (seesaw/grid-panel :id :players :columns (player-columns visible-players))]
+  [players]
+  (doall (keep-indexed (fn [index player]
+                         (when-let [device (.getLatestAnnouncementFrom device-finder (inc index))]
+                           (when-not (opus-quad?) (update-slot-labels player device))
+                           player))
+                       players)))
 
-    (seesaw/config! grid :items (or (seq visible-players) [no-players]))
+(defn- players-present
+  "Builds a grid to contain the cells of the players which are
+  currently visible on the network, and if there are none, to contain
+  the no-players indicator. By default, if there are two or fewer
+  players, the grid will have a single column, which is friendlier to
+  the smaller screens that are often available front of house. If
+  there are four or fewer, which will be the case for setups prior to
+  the CDJ-3000 and DJM-V10, then the grid will have two columns. And
+  if there are more than four players, the grid will have three
+  columns. The user can override this default logic by setting a value
+  under the key `:player-status-columns` in the trigger globals, and a
+  resized window passes in the column count that fits it best."
+  [visible no-players columns]
+  (let [grid (seesaw/grid-panel :id :players :background Color/BLACK
+                                :columns (max 1 (int (or columns (player-columns visible)))))]
+    (seesaw/config! grid :items (or (seq visible) [no-players]))
     grid))
 
-(defonce ^{:doc "Even though this window was never designed to support
-  resizing, and so looks terrible when resized, some users came to
-  rely on using it in a maximized window. This can be set to `true` in
-  the Global Setup Expression to allow them to continue to do so until
-  such time as there is more explicit support for resizing that looks
-  good."}
+(defn- user-columns
+  "Returns the column count the user asked for through
+  `:player-status-columns` in the trigger globals, or `nil` if they
+  have not set one."
+  [visible]
+  (when (contains? @@(requiring-resolve 'beat-link-trigger.expressions.triggers/globals) :player-status-columns)
+    (player-columns visible)))
+
+(defn- best-fit
+  "Finds the scale factor and column count that let `n` cells, each
+  `natural-w` by `natural-h` pixels at scale 1.0, fill an area of
+  `avail-w` by `avail-h` pixels as fully as possible. If `forced` is
+  not `nil`, only that column count is considered. Returns a tuple of
+  scale and columns; ties go to fewer columns."
+  [n natural-w natural-h avail-w avail-h forced]
+  (let [options (for [cols (if forced [(max 1 (int forced))] (range 1 (inc n)))
+                      :let [rows (long (Math/ceil (/ (double n) cols)))]]
+                  [(min (/ (double avail-w) (* cols natural-w))
+                        (/ (double avail-h) (* rows natural-h)))
+                   cols])]
+    (reduce (fn [best option] (if (> (first option) (first best)) option best)) options)))
+
+(defn- fit-scale
+  "Rounds a fitting scale down to a multiple of 0.05, so small size
+  changes don't cause constant rebuilding, and keeps it within the
+  supported range."
+  ^double [fit]
+  (max min-fit-scale (min max-fit-scale (/ (Math/floor (* 20.0 (double fit))) 20.0))))
+
+(defonce ^{:doc "No longer needed: the Player Status window can now
+  always be resized and maximized, and scales its contents to fit.
+  Kept so that Global Setup Expressions which set it still work."}
   allow-ugly-resizing (atom false))
 
 (defn- create-window
-  "Creates the Player Status window."
+  "Creates the Player Status window. It can be resized and maximized;
+  once its size differs from the size it packs to, the player cells
+  are scaled, and arranged in the number of columns, that fills the
+  window best."
   []
   (try
     (util/load-fonts)
-    (let [shutdown-chan (async/promise-chan)
-          ^JFrame root  (seesaw/frame :title "Player Status"
+    (let [^JFrame root  (seesaw/frame :title "Player Status"
                                       :on-close :dispose)
-          grid          (seesaw/grid-panel :id :players :columns 1)
-          players       (create-player-cells shutdown-chan)
           no-players    (build-no-player-indicator)
+          detail-zooms  (atom {})
+          ;; :scale and :cells describe the current cells, :chan shuts them down, :natural is their size
+          ;; at scale 1.0, :columns is the current column count, and :packed-size the size the window
+          ;; had after we last packed it.
+          state         (atom {})
+          build-cells!  (fn [scale]
+                          (let [old-chan          (:chan @state)
+                                chan              (async/promise-chan)
+                                cells             (create-player-cells chan scale detail-zooms)
+                                ^Dimension size   (.getPreferredSize ^JComponent (first cells))]
+                            (when old-chan (>!! old-chan :done))
+                            (swap! state assoc :scale scale :chan chan :cells cells
+                                   :natural [(max 1.0 (/ (.getWidth size) scale))
+                                             (max 1.0 (/ (.getHeight size) scale))])))
+          show-grid!    (fn [visible columns]
+                          (swap! state assoc :columns columns)
+                          (seesaw/config! root :content (seesaw/scrollable
+                                                         (players-present visible no-players columns)
+                                                         :hscroll :as-needed :vscroll :as-needed))
+                          (.revalidate (.getRootPane root))
+                          (.repaint root))
+          pack!         (fn []
+                          (let [zoom (ui-scale/zoom-factor)]
+                            (when (not= zoom (:scale @state))
+                              (build-cells! zoom))
+                            (let [visible (visible-player-cells (:cells @state))]
+                              (show-grid! visible (player-columns visible))
+                              (seesaw/pack! root)
+                              (swap! state assoc :packed-size (.getSize root)))))
+          fit!          (fn []
+                          (let [visible (visible-player-cells (:cells @state))
+                                n       (count visible)
+                                content (.getContentPane root)
+                                avail-w (- (.getWidth content) 4)
+                                avail-h (- (.getHeight content) 4)]
+                            (if (or (zero? n) (< avail-w 50) (< avail-h 50))
+                              (show-grid! visible nil)
+                              (let [[nat-w nat-h] (:natural @state)
+                                    forced        (user-columns visible)
+                                    [fit _]       (best-fit n nat-w nat-h avail-w avail-h forced)
+                                    scale         (fit-scale fit)]
+                                (when (> (Math/abs (- scale (double (:scale @state)))) 0.001)
+                                  (build-cells! scale))
+                                ;; The natural size is only an estimate until cells are built at this scale,
+                                ;; so shrink a step if the new cells turn out not to fit.
+                                (let [[nat-w nat-h] (:natural @state)
+                                      [refit cols]  (best-fit n nat-w nat-h avail-w avail-h forced)
+                                      rescale       (fit-scale refit)]
+                                  (when (< rescale (:scale @state))
+                                    (build-cells! rescale))
+                                  (show-grid! (visible-player-cells (:cells @state)) cols))))))
+          user-sized?   (fn []
+                          (or (ui-scale/maximized? root)
+                              (and (:packed-size @state) (not= (.getSize root) (:packed-size @state)))))
+          refresh!      (fn []  ; Players came or went, lay out again for the current window size.
+                          (try
+                            (when (.isDisplayable root)
+                              (if (user-sized?) (fit!) (pack!)))
+                            (catch Throwable t
+                              (timbre/error t "Problem laying out Player Status window"))))
+          resized!      (fn []  ; The window changed size. Fill it, or go back to natural size if it was restored.
+                          (try
+                            (when (.isDisplayable root)
+                              (cond
+                                (user-sized?)                                (fit!)
+                                (not= (ui-scale/zoom-factor) (:scale @state)) (pack!)))
+                            (catch Throwable t
+                              (timbre/error t "Problem resizing Player Status window"))))
+          resize-timer  (doto (javax.swing.Timer. 150 (reify java.awt.event.ActionListener
+                                                        (actionPerformed [_this _] (resized!))))
+                          (.setRepeats false))
+          zoom-key      (keyword (gensym "player-status-"))
           dev-listener  (reify DeviceAnnouncementListener  ; Update the grid contents as players come and go
                           (deviceFound [_this _]
-                            (seesaw/invoke-later
-                             (seesaw/config! root
-                                             :content (seesaw/scrollable (players-present grid players no-players)))
-                             (seesaw/pack! root)))
+                            (seesaw/invoke-later (refresh!)))
                           (deviceLost [_this _]
-                            (seesaw/invoke-later
-                             (seesaw/config! root
-                                             :content (seesaw/scrollable (players-present grid players no-players)))
-                             (seesaw/pack! root))))
+                            (seesaw/invoke-later (refresh!))))
           stop-listener (reify LifecycleListener
                           (started [_this _sender])  ; Nothing for us to do, we exited as soon a stop happened anyway.
                           (stopped [_this _sender]  ; Close our window if VirtualCdj gets shut down (we went offline).
                             (seesaw/invoke-later
                              (.dispatchEvent root (WindowEvent. root WindowEvent/WINDOW_CLOSING)))))]
-      (seesaw/config! root :content (seesaw/scrollable (players-present grid players no-players)))
+      (.setMinimumSize root (Dimension. 320 160))
+      (pack!)
       (.addDeviceAnnouncementListener device-finder dev-listener)
       (.addLifecycleListener virtual-cdj stop-listener)
+      ;; Changing the interface zoom returns the window to its natural size at the new zoom,
+      ;; unless it is maximized, in which case the cells keep filling it.
+      (ui-scale/add-zoom-listener zoom-key (fn [_]
+                                             (if (ui-scale/maximized? root)
+                                               (refresh!)
+                                               (do (swap! state dissoc :packed-size)
+                                                   (pack!)))))
       (seesaw/listen root :window-closed (fn [_]
-                                           (>!! shutdown-chan :done)
+                                           (when-let [chan (:chan @state)] (>!! chan :done))
+                                           (.stop resize-timer)
+                                           (ui-scale/remove-zoom-listener zoom-key)
                                            (reset! player-window nil)
                                            (.removeDeviceAnnouncementListener device-finder dev-listener)
                                            (.removeLifecycleListener virtual-cdj stop-listener)
                                            (doseq [^JFrame detail (vals @waveform-windows)]
                                              (.dispose detail))))
       (seesaw/listen root :component-moved (fn [_] (util/save-window-position root :player-status true)))
-      (seesaw/pack! root)
-      (.setResizable root @allow-ugly-resizing)
+      (seesaw/listen root :component-resized (fn [_] (.restart resize-timer)))
+      (.addWindowStateListener root (reify java.awt.event.WindowStateListener
+                                      (windowStateChanged [_this _] (.restart resize-timer))))
+      (.setResizable root true)
       (reset! player-window root)
       (when-not (.isRunning virtual-cdj) (.stopped stop-listener virtual-cdj)))  ; In case we went offline during setup.
     (catch Exception e

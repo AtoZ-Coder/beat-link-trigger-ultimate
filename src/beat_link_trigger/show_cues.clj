@@ -17,7 +17,8 @@
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
-  (:import [org.deepsymmetry.beatlink.data BeatGrid CueList WaveformDetail WaveformDetailComponent
+  (:import [beat_link_trigger.waveform SharpWaveformDetailComponent]
+           [org.deepsymmetry.beatlink.data BeatGrid CueList WaveformDetail WaveformDetailComponent
             WaveformPreviewComponent]
            [java.awt BasicStroke Color Cursor Graphics2D Rectangle RenderingHints]
            [java.awt.event InputEvent MouseEvent]
@@ -2679,7 +2680,7 @@
                                                  (su/display-title context))
                                      :on-close :nothing)
         wave           (if track-root
-                         (WaveformDetailComponent. ^WaveformDetail (su/read-detail track-root)
+                         (SharpWaveformDetailComponent. ^WaveformDetail (su/read-detail track-root)
                                                    ^CueList (su/read-cue-list track-root)
                                                    ^BeatGrid (:grid context))
                          (seesaw/canvas :id :wave :paint (partial paint-cue-canvas context)
