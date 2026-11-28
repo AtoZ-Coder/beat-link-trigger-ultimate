@@ -5,7 +5,8 @@
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
-  (:import [org.deepsymmetry.beatlink BeatListener DeviceUpdateListener]
+  (:import [beat_link_trigger.waveform SharpWaveformPreviewComponent]
+           [org.deepsymmetry.beatlink BeatListener DeviceUpdateListener]
            [org.deepsymmetry.beatlink.data BeatGrid CueList CueList$Entry SignatureUpdate TrackPositionUpdate
             WaveformPreviewComponent]
            [org.deepsymmetry.electro Metronome]
@@ -238,7 +239,7 @@
                                         (assoc :track (merge data (select-keys choice [:signature])))
                                         (assoc :time 0))))
     (let [preview                  (seesaw/select (get-in @simulators [uuid :frame]) [:#preview])
-          component                (WaveformPreviewComponent. (:preview data) (get-in data [:metadata :duration])
+          component                (SharpWaveformPreviewComponent. (:preview data) (get-in data [:metadata :duration])
                                                               (:cue-list data))
           {:keys [song-structure]} data]
       (.setSongStructure component song-structure)

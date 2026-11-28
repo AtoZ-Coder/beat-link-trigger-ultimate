@@ -22,6 +22,7 @@
             [beat-link-trigger.sim-data :as sim-data]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.problems :as problems]
+            [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [beat-carabiner.core :as beat-carabiner]
             [clojure.java.browse]
@@ -1522,6 +1523,7 @@
                                                                 :name "MIDI Timecode Output")
                                                  @carabiner-action @overlay-server-action @nrepl-action]
                                          :id :network-menu)
+                            (ui-scale/build-view-menu)
                             (menus/build-help-menu)])))
 
 (defn trigger-global-expressions

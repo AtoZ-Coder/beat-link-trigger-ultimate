@@ -17,6 +17,8 @@ This change log follows the conventions of
         (.addIgnoredDeviceName device-finder "TCS-SHOWKONTROL")
 
   Note that we don't test against this combination and still recommend that you choose to work with either Beat Link Trigger or ShowKontrol, but not both.
+- A new View menu zooms the whole interface (Zoom In, Zoom Out, Actual Size, with Cmd/Ctrl +, - and 0) and remembers the zoom between runs, plus a Maximize / Restore Window command.
+- The Player Status window can always be resized and maximized. Its player sections scale up or down to fill the window and pick the column count that makes them largest.
 
 ### Changed
 
