@@ -1,7 +1,8 @@
 (ns beat-link-trigger.players
   "Provides the user interface for seeing the status of active
   players."
-  (:require [beat-link-trigger.prefs :as prefs]
+  (:require [beat-link-trigger.connection :as connection]
+            [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.simulator :as simulator]
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
@@ -832,11 +833,21 @@
     (.toFront window)
     (.setAlwaysOnTop window (boolean (:player-status-always-on-top @globals)))))
 
+(defn no-player-text
+  "Returns the text that explains why no players are shown, based on
+  our connection state."
+  []
+  (case @connection/state
+    :reconnecting (str "<html><center>Players offline.<br>Looking for players, will connect automatically.<br>"
+                       "<small>Network menu, Network Activity shows what we see.</small></center></html>")
+    :offline      "<html><center>Offline.<br>Check Online in the Network menu to look for players.</center></html>"
+    "No players are currently visible on the network."))
+
 (defn build-no-player-indicator
   "Creates a label with a large border that reports the absence of any
   players on the network."
   []
-  (let [^JLabel no-players (seesaw/label :text "No players are currently visible on the network."
+  (let [^JLabel no-players (seesaw/label :text (no-player-text) :halign :center
                                          :font (util/get-display-font :orbitron Font/PLAIN 16))]
     (.setBorder no-players (javax.swing.border.EmptyBorder. 10 10 10 10))
     no-players))
@@ -927,11 +938,13 @@
   which has two USB slots instead. If we are in Opus Quad mode, the
   labels will already be in the right state."
   [players]
-  (doall (keep-indexed (fn [index player]
+  (if-not (.isRunning virtual-cdj)
+    []  ; While offline, cells could not show anything, so we show the no-players indicator.
+    (doall (keep-indexed (fn [index player]
                          (when-let [device (.getLatestAnnouncementFrom device-finder (inc index))]
                            (when-not (opus-quad?) (update-slot-labels player device))
                            player))
-                       players)))
+                       players))))
 
 (defn- players-present
   "Builds a grid to contain the cells of the players which are
@@ -1053,9 +1066,18 @@
           refresh!      (fn []  ; Players came or went, lay out again for the current window size.
                           (try
                             (when (.isDisplayable root)
+                              (seesaw/config! no-players :text (no-player-text))
                               (if (user-sized?) (fit!) (pack!)))
                             (catch Throwable t
                               (timbre/error t "Problem laying out Player Status window"))))
+          rebuild!      (fn []  ; We went online again: start fresh cells, like a newly opened window.
+                          (try
+                            (when (.isDisplayable root)
+                              (build-cells! (or (:scale @state) (ui-scale/zoom-factor)))
+                              (refresh!))
+                            (catch Throwable t
+                              (timbre/error t "Problem rebuilding Player Status window"))))
+          state-key     (keyword (gensym "player-status-connection-"))
           resized!      (fn []  ; The window changed size. Fill it, or go back to natural size if it was restored.
                           (try
                             (when (.isDisplayable root)
@@ -1073,15 +1095,18 @@
                             (seesaw/invoke-later (refresh!)))
                           (deviceLost [_this _]
                             (seesaw/invoke-later (refresh!))))
-          stop-listener (reify LifecycleListener
-                          (started [_this _sender])  ; Nothing for us to do, we exited as soon a stop happened anyway.
-                          (stopped [_this _sender]  ; Close our window if VirtualCdj gets shut down (we went offline).
-                            (seesaw/invoke-later
-                             (.dispatchEvent root (WindowEvent. root WindowEvent/WINDOW_CLOSING)))))]
+          stop-listener (reify LifecycleListener  ; Stay open while offline, and show players again when back.
+                          (started [_this _sender]
+                            (seesaw/invoke-later (rebuild!)))
+                          (stopped [_this _sender]
+                            (seesaw/invoke-later (refresh!))))]
       (.setMinimumSize root (Dimension. 320 160))
       (pack!)
       (.addDeviceAnnouncementListener device-finder dev-listener)
       (.addLifecycleListener virtual-cdj stop-listener)
+      (add-watch connection/state state-key (fn [_ _ old new]
+                                              (when (not= old new)
+                                                (seesaw/invoke-later (refresh!)))))
       ;; Changing the interface zoom returns the window to its natural size at the new zoom,
       ;; unless it is maximized, in which case the cells keep filling it.
       (ui-scale/add-zoom-listener zoom-key (fn [_]
@@ -1096,6 +1121,7 @@
                                            (reset! player-window nil)
                                            (.removeDeviceAnnouncementListener device-finder dev-listener)
                                            (.removeLifecycleListener virtual-cdj stop-listener)
+                                           (remove-watch connection/state state-key)
                                            (doseq [^JFrame detail (vals @waveform-windows)]
                                              (.dispose detail))))
       (ui-scale/remember-window root :player-status false)  ; Remember the display, and whether maximized.
@@ -1103,8 +1129,7 @@
       (.addWindowStateListener root (reify java.awt.event.WindowStateListener
                                       (windowStateChanged [_this _] (.restart resize-timer))))
       (.setResizable root true)
-      (reset! player-window root)
-      (when-not (.isRunning virtual-cdj) (.stopped stop-listener virtual-cdj)))  ; In case we went offline during setup.
+      (reset! player-window root))
     (catch Exception e
       (timbre/error e "Problem creating Player Status window."))))
 
