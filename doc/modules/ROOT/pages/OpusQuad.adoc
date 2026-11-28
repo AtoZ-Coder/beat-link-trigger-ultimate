@@ -74,7 +74,7 @@ The Opus Quad does not send beat packets, which are the only way (without high-p
 This means that BLT is can be up to 200 milliseconds ahead of or behind the actual playback position, which is not particularly accurate.
 This is the same problem faced during reverse play with players older than the CDJ-3000, but it is a problem even during normal play on the Opus Quad.
 
-IMPORTANT: This also means that Beat Expressions will never run with an Opus Quad, nor will Started On-Time expressions in show cues, all cues will always be considered to have started late.
+IMPORTANT: This also means that Beat Expressions will never run with an Opus Quad, and MIDI timecode output cannot follow an Opus Quad precisely.
 And if you are using Carabiner to sync to Ableton Link, only tempo can be synced, it is not possible to align beats or bars.We are <<potential-workaround,working on this>>.
 
 [#usb-slot-limitations]

@@ -4,6 +4,7 @@
   active player or one chosen player. Settings are saved in the
   preferences and restored at startup."
   (:require [beat-link-trigger.mtc :as mtc]
+            [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.util :as util]
             [overtone.midi :as midi]
@@ -93,15 +94,18 @@
                                                      [follow "span, wrap"]
                                                      ["Or follow player:" "align right"] [player "wrap"]
                                                      [status "span, gaptop unrelated"]]))
+        _          (util/set-window-icon! root)
         timer      (seesaw/timer (fn [_]
-                                   (let [{:keys [source timecode]} @mtc/status]
-                                     (seesaw/config! status :text
-                                                     (cond
-                                                       (not (:enabled? @mtc/config)) "Not sending."
-                                                       (nil? (:receiver @mtc/config)) "MIDI output not available."
-                                                       (nil? source) "Waiting for a playing player."
-                                                       :else (str "Player " source "  "
-                                                                  (if timecode (format-timecode timecode) "")))))
+                                   (let [{:keys [source timecode]} @mtc/status
+                                         [text color]
+                                         (cond
+                                           (not (:enabled? @mtc/config)) ["Not sending." palette/muted]
+                                           (nil? (:receiver @mtc/config)) ["MIDI output not available." palette/red]
+                                           (nil? source) ["Waiting for a playing player." palette/amber]
+                                           :else [(str "Player " source "  "
+                                                       (if timecode (format-timecode timecode) ""))
+                                                  palette/green])]
+                                     (seesaw/config! status :text text :foreground color))
                                    nil)
                                  :delay 100)]
     (when current (seesaw/selection! output current))

@@ -223,7 +223,7 @@
                                                              (about/show)
                                                              (catch Exception e
                                                                (timbre/error e "Problem showing About window."))))
-                                                :name "About Beat Link Trigger")
+                                                :name "About Beat Link Trigger Ultimate")
                                  (seesaw/separator)])
                               [(seesaw/action :handler (fn [_] (help/show-user-guide))
                                               :name "User Guide (local)")

@@ -2,7 +2,7 @@
 include::partial$PagePreamble.adoc[]
 
 A great deal of the power of Beat Link Trigger is in what you can do with custom expressions.
-The user interface lets you configure triggers to send simple MIDI messages in response to basic state changes or when specific beats are reached in tracks or phrases, but with expressions you can write your own logic to determine when the trigger should be enabled, using all the information provided by the DJ Link protocol, and you can even send other kinds of messages locally or over the network to integrate with systems that do not respond to MIDI.
+The user interface lets you configure triggers to send a simple OSC message when a player starts or stops, but with expressions you can write your own logic to decide when the trigger should be enabled, using all the information provided by the DJ Link protocol, and you can send any other kind of message locally or over the network.
 
 [NOTE]
 ====
@@ -15,8 +15,6 @@ https://www.maria.cloud[Maria] is a fun, interactive online workbook that progre
 It’s worth checking out.
 ====
 
-If you are working with the new Show interface, rather than the low-level Triggers that were first implemented, then the expressions you’ll be using are covered in xref:Expressions_ShowShared.adoc[later sections], but you should at  least skim the Triggers expression explanations too, because they introduce some important concepts that are useful everywhere.
-
 == With Great Power comes Great Responsibility
 
 WARNING: The code you write in expressions gets compiled into Beat Link Trigger in the same way as the program itself was written.
@@ -27,11 +25,11 @@ Beat Link Trigger tries to protect against many kinds of things that can go wron
 If one throws an exception, it will be logged so you can view it in the xref:Debugging.adoc#logs[log file], and that instance of running your expression will be abruptly cancelled, but the next expression or activity will get a chance to run.
 
 The real problem is when your code does something that takes a long time, or even worse, gets stuck in an infinite loop.
-If that happens, nothing else that is supposed to respond to the event that caused your expression to run will get a chance to, and events can pile up behind your stuck expression, freezing user interface updates, and blocking the MIDI or other messages you are supposed to be sending.
+If that happens, nothing else that is supposed to respond to the event that caused your expression to run will get a chance to, and events can pile up behind your stuck expression, freezing user interface updates, and blocking the OSC or other messages you are supposed to be sending.
 So watch for that, and remember which expressions you have changed recently if things go badly wrong.
 
 If you legitimately need to do something in an expression that could take a long time, such as an HTTP request, or any other sort of round-trip network communication, you need to make it asynchronous by wrapping the potentially-slow operation in a Clojure `(future …)` block.
-This will run in a separate thread, so it will not slow down the expression, or the delivery of events to other triggers, shows, cues, or the user interface.
+This will run in a separate thread, so it will not slow down the expression, or the delivery of events to other triggers or the user interface.
 
 The tricky part about using `future` to run your code asynchronously is when you need to do something with whatever answer you got back from your long-running operation.
 You can’t just return it, like you would in a simple, direct expression, because the expression has already moved on, it did not wait for the answer.
@@ -40,9 +38,7 @@ The easiest solution is to have your asynchronous code inside the `future` block
 That is a quick operation.
 So as long as your code works (even if it doesn’t yet do anything) while the answer is still missing, it can check for it without blocking other activity, and use the response as soon as it becomes available in the expression local or global.
 
-TIP: There is an example of this sort of background communication in the xref:Integration_ShowXpress.adoc[ShowXpress integration example], and if you have a situation where you think you might need one and would like help, ask in the https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[Zulip stream], and perhaps we can turn your needs into a new example for future releases.
-
-Also, note that it is only sending two-way network communications that you really need to worry about. Sending MIDI messages and short one-way UDP messages (like OSC and some lighting controllers use) should be no problem without resorting to asynchronous code, and you will find examples of doing just that throughout this guide.
+Also, note that it is only sending two-way network communications that you really need to worry about. Sending short one-way UDP messages (like OSC and some lighting controllers use) should be no problem without resorting to asynchronous code, and you will find examples of doing just that throughout this guide.
 
 
 [#editing-expressions]
@@ -71,8 +67,7 @@ Try entering that as the Enabled Filter expression for your filter, set the Enab
 
 image:EnabledExample.png[Enabled Example,631,400]
 
-Of course, if you want something to happen when a particular track reaches a particular beat, the xref:Shows.adoc[Show interface] is now a much easier and more powerful way to arrange that.
-Still, read on to keep learning the basic expression editing concepts.
+Read on to keep learning the basic expression editing concepts.
 
 [TIP]
 ====
@@ -101,7 +96,7 @@ image:EditorFileMenu.png[Editor File Menu,290,175]
 
 It also lets you update the expression when you have changed it, compiling and loading the new version, or close the editor without saving your changes.
 
-menu:File[Simulate] lets you test the effect of the current text in the editor window without updating it, by pretending that the expression is being run in a plausible show context.
+menu:File[Simulate] lets you test the effect of the current text in the editor window without updating it, by pretending that the expression is being run in a plausible context.
 
 [TIP]
 ====
@@ -109,14 +104,11 @@ This is slightly different from the Simulate submenu in the context menu that op
 the editor.
 This menu:Simulate[] option will only be available for expressions that can be simulated--that is, expressions which do appear in the outer menu:Simulate[] submenu.
 
-(Keep in mind that even when you can simulate it, if you have written an expression that relies on deeper interaction with xref:ShowInternals.adoc[show internals] or the Pro DJ Link environment, it can’t be practically simulated in this way: you’ll need to hook up actual player hardware and create the situation that the expression responds to.
+(Keep in mind that even when you can simulate it, if you have written an expression that relies on deeper interaction with the Pro DJ Link environment, it can’t be practically simulated in this way: you’ll need to hook up actual player hardware and create the situation that the expression responds to.
 But for many expressions this is a valuable testing and troubleshooting tool.)
 ====
 
 Of course if there are any errors in the syntax or semantics of your expression, they will be revealed in the attempt to simulate it as well.
-
-Finally, menu:File[View in Expression Report] tells your system browser to open the xref:Expressions_Report.adoc[expressions report] for the Triggers or Show window and scroll it to the section that holds this expression.
-This allows you to compare it to the related expressions (and copy in relevant parts if they are helpful), or simulate more than one in sequence to test how they will interact in a real performance.
 
 The menu:Edit[] menu gives you access to the standard editing capabilities that were formerly available in the context menu (which you can bring up by right-clicking or control-clicking anywhere inside the editor text area), and shows you their keyboard equivalents.
 You might not even have known these features were available, although you were probably already reflexively using the platform-standard editing keys:
@@ -143,15 +135,4 @@ In Clojure, you use `defn` to define a function, and choosing menu:Triggers[Edit
 
 The Shared Functions will be loaded before any of your expressions are compiled.
 
-[TIP]
-====
-If you are going to be using functions in Show expressions, define them using menu:Tracks[Edit Shared Functions] in the Show window instead.
-Show expressions are compiled into a separate namespace, unique to each show, to avoid collisions between function and variable names.
-Expressions for the Triggers window are compiled into the `beat-link-triggers.expressions.triggers` namespace.
-
-If you need the same functions in both your Show and Triggers expressions, put copies in both places.
-(This was even necessary before the functions were given separate namespaces, to ensure the Triggers expressions would work even if the Show was never opened.)
-Having multiple copies of a function is harmless, though you may want to make sure you have exactly the same definition in both places, or you might confuse yourself!
-====
-
-For a detailed (and amusing) look at defining and using shared functions in a show, check out the xref:Integration_BreakBuddy.adoc[Break Buddy] integration example.
+Expressions for the Triggers window are compiled into the `beat-link-trigger.expressions.triggers` namespace.

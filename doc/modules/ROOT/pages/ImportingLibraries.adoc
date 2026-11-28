@@ -1,7 +1,7 @@
 = Importing Libraries
 include::partial$PagePreamble.adoc[]
 
-Although Beat Link Trigger includes many useful libraries for things like working with MIDI and Open Sound Control, there are going to be situations where you would like to use something that isn't already built in.
+Although Beat Link Trigger includes many useful libraries for things like working with Open Sound Control, there are going to be situations where you would like to use something that isn't already built in.
 To support that, there is now a mechanism that lets you dynamically load any Java (or Clojure, or other JVM language) library that you have locally on your machine (in the form of a Jar file or directory of classes), or that exists in a Maven repository on the Internet.
 
 TIP: You need to be connected to the Internet the first time you try to load a library from a repository, but from then on it will be in your local Maven cache, so you will be able to access it even when offline.
@@ -22,12 +22,12 @@ Assuming you are connected to the Internet, the first line will download the dat
 path so your expressions can access them.
 
 TIP: You want to place this code in the Shared Functions of the namespace where you are using the library.
-Even though once the library has been loaded, it becomes available anywhere, you want to be sure it gets loaded before you load the expressions that need it, so if they are in a show, put the `add-library` invocation in that show’s Shared Functions; if they are in the Triggers window, put it in those Shared Functions.
+Even though once the library has been loaded, it becomes available anywhere, you want to be sure it gets loaded before you load the expressions that need it, so put the `add-library` invocation in the Triggers window Shared Functions.
 If you need the capabilities in multiple places, put the `add-library` in all of their Shared Functions.
 It is harmless to try adding it more than once; it will only happen the first time.
 
 The second line loads the main namespace of the data.json library, and aliases it under the name `json` to make it more convenient for expressions in the current namespace to call its functions.
-So again, you’d want this line in any namespace (Triggers window or any shows) that will be using the library functions.
+So again, you’d want this line in the Triggers Shared Functions, since that namespace will be using the library functions.
 
 At this point, your expressions can do things like:
 

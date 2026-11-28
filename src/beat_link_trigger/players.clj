@@ -2,6 +2,7 @@
   "Provides the user interface for seeing the status of active
   players."
   (:require [beat-link-trigger.connection :as connection]
+            [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.simulator :as simulator]
             [beat-link-trigger.ui-scale :as ui-scale]
@@ -204,7 +205,7 @@
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setStroke g (java.awt.BasicStroke. 2.0))
     (.setPaint g (if (playing? n)
-                   Color/GREEN Color/DARK_GRAY))
+                   palette/green palette/outline))
     (.draw g outline)
     (.setFont g (util/get-display-font :orbitron Font/PLAIN 12))
     (let [frc    (.getFontRenderContext g)
@@ -225,8 +226,8 @@
          (.isOnAir status))))
 
 (def near-black
-  "A gray that is close to black."
-  (Color. 20 20 20))
+  "The idle outline color, from the Ultimate palette."
+  palette/outline)
 
 (defn- paint-on-air
   "Draws an indication of whether the player being monitored by a row
@@ -240,7 +241,7 @@
         outline (java.awt.geom.RoundRectangle2D$Double. 1.0 1.0 (- w 2.0) (- h 2.0) 10.0 10.0)]
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setStroke g (java.awt.BasicStroke. 2.0))
-    (.setPaint g (if (on-air? n) Color/RED near-black))
+    (.setPaint g (if (on-air? n) palette/red near-black))
     (.draw g outline)
     (.setFont g (util/get-display-font :teko Font/BOLD 18))
     (let [frc    (.getFontRenderContext g)
@@ -320,8 +321,8 @@
         frac-frame (if half-frame (if (even? half-frame) "0" "5") "-")]
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setPaint g (case [remain? (and simulator? (not (prefs/dark-mode?)))]
-                   [true false]  (Color. 255 200 200)
-                   [false false] Color/white
+                   [true false]  palette/soft-red
+                   [false false] palette/text
                    [true true]   Color/red
                    [false true]  Color/black))
     (.setFont g (util/get-display-font :teko Font/PLAIN 16))
@@ -387,7 +388,7 @@
   (when-let [[pitch tempo master synced bpm-only] (tempo-values n)]
     (let [abs-pitch       (Math/abs (double pitch))]
       (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
-      (.setPaint g (Color/WHITE))
+      (.setPaint g palette/text)
       (.setFont g (util/get-display-font :teko Font/PLAIN 16))
       (.drawString g "Tempo" (int 4) (int 16))
       (.setFont g (util/get-display-font :teko Font/BOLD 20))
@@ -397,13 +398,13 @@
       (.setFont g (util/get-display-font :teko Font/PLAIN 14))
       (.drawString g "%" (int 56) (int 40)))
     (when synced
-      (when bpm-only (.setPaint g Color/YELLOW))
+      (when bpm-only (.setPaint g palette/amber))
       (let [frame (java.awt.geom.RoundRectangle2D$Double. 40.0 4.0 24.0 15.0 4.0 4.0)]
         (.fill g frame)
         (.setPaint g Color/BLACK)
         (.setFont g (util/get-display-font :teko Font/PLAIN (if bpm-only 15 14)))
         (.drawString g (if bpm-only "BPM" "SYNC") (int 42) (int 16))))
-    (.setPaint g (if master Color/ORANGE Color/WHITE))
+    (.setPaint g (if master palette/amber palette/text))
     (let [frame        (java.awt.geom.RoundRectangle2D$Double. 68.0 1.0 50.0 38.0 8.0 8.0)
           clip         (.getClip g)
           tempo-string (clojure.string/replace (format-tempo tempo) " " "!")]
@@ -417,7 +418,7 @@
             (.setClip g clip))
         (.drawString g "BPM" (int 97) (int 36)))
       (.setFont g (util/get-display-font :segment Font/PLAIN 16))
-      (.setColor g (if master Color/ORANGE Color/WHITE))
+      (.setColor g (if master palette/amber palette/text))
       (.drawString g (subs tempo-string 0 4) (int 68) (int 22))
       (.setFont g (util/get-display-font :segment Font/PLAIN 12))
       (.drawString g (subs tempo-string 4) (int 107) (int 22)))))
@@ -628,25 +629,25 @@
         tempo          (scaled-canvas s 120 40 (partial paint-tempo n))
         last-tempo     (atom nil)
         title-label    (seesaw/label :text "[track metadata not available]"
-                                     :font (Font. "sansserif" Font/ITALIC (scaled s 14)) :foreground Color/yellow)
+                                     :font (Font. "sansserif" Font/ITALIC (scaled s 14)) :foreground palette/text)
         artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/BOLD (scaled s 13))
-                                     :foreground Color/green)
-        usb-name       (seesaw/label :id :usb-name :foreground :white :font text-font
+                                     :foreground palette/light-blue)
+        usb-name       (seesaw/label :id :usb-name :foreground palette/text :font text-font
                                      :text (if (opus-quad?)
                                              (first (opus-slot-state n))
                                              "Empty"))
         usb-gear       (seesaw/button :id :usb-gear :icon (prefs/gear-icon false) :enabled? (opus-quad?)
                                       :popup (partial slot-popup n :usb usb-name)
                                       :visible? (and (opus-quad?) (<= n num-opus-usb-slots)))
-        usb-label      (seesaw/label :id :usb-label :foreground :white :font text-font
+        usb-label      (seesaw/label :id :usb-label :foreground palette/text :font text-font
                                      :text (if (opus-quad?)
                                              (if (> n num-opus-usb-slots) "" (str "USB " n ":"))
                                              "USB:"))
-        sd-name        (seesaw/label :id :sd-name :foreground :white :font text-font :text (if (opus-quad?) "" "Empty"))
+        sd-name        (seesaw/label :id :sd-name :foreground palette/text :font text-font :text (if (opus-quad?) "" "Empty"))
         sd-gear        (seesaw/button :id :sd-gear :icon (prefs/gear-icon false) :enabled? false
                                       :popup (partial slot-popup n :sd sd-name)
                                       :visible? false)
-        sd-label       (seesaw/label :id :sd-label :foreground :white :font text-font
+        sd-label       (seesaw/label :id :sd-label :foreground palette/text :font text-font
                                      :text (if (opus-quad?) "" "SD:"))
         detail         (when @should-show-details (SharpWaveformDetailComponent. (int n)))
         zoom-slider    (when @should-show-details
@@ -655,17 +656,17 @@
                                                                   (swap! detail-zooms assoc n (seesaw/value e))
                                                                   (.setScale detail (seesaw/value e)))]))
         zoom-label     (when @should-show-details (seesaw/label :id :zoom-label :text "Zoom" :font text-font))
-        mood-icon      (IconFontSwing/buildIcon FontAwesome/BOLT (float (* s 13.0)) Color/white)
-        mood-label     (seesaw/label :id :mood-label :text "High" :foreground :white :font text-font
+        mood-icon      (IconFontSwing/buildIcon FontAwesome/BOLT (float (* s 13.0)) palette/muted)
+        mood-label     (seesaw/label :id :mood-label :text "High" :foreground palette/text :font text-font
                                      :icon mood-icon :halign :right :visible? false)
-        bank-icon      (IconFontSwing/buildIcon FontAwesome/SLIDERS (float (* s 13.0)) Color/white)
-        bank-label     (seesaw/label :id :bank-label :text "Natural 2" :foreground :white :font text-font
+        bank-icon      (IconFontSwing/buildIcon FontAwesome/SLIDERS (float (* s 13.0)) palette/muted)
+        bank-label     (seesaw/label :id :bank-label :text "Natural 2" :foreground palette/text :font text-font
                                      :icon bank-icon :halign :right :visible? false)
         ;; Each player is one full-width row: a compact block of track and playback information on
         ;; the left, and the waveforms stretched across the rest of the row.
         gap            (scaled s 4)
         info           (mig/mig-panel
-                        :background Color/BLACK
+                        :background palette/black
                         :constraints [(str "insets " gap ", gap " gap) "" ""]
                         :items [[player "spany 2, top"]
                                 [title-label (str "span 3, split 2, growx, wmin 10, wmax " (scaled s 400))]
@@ -679,7 +680,7 @@
                                 [usb-name (str "wmax " (scaled s 200) ", gapright " (scaled s 12))]
                                 [sd-gear "hidemode 3"] [sd-label ""] [sd-name (str "wmax " (scaled s 200))]])
         wave-panel     (mig/mig-panel
-                        :background Color/BLACK
+                        :background palette/black
                         :constraints [(str "insets " gap ", gap " gap ", fill") "[grow]" ""]
                         :items (if detail
                                  [[zoom-slider "split 2, growx"] [zoom-label "wrap"]
@@ -687,7 +688,7 @@
                                   [preview (str "growx, wmin " (scaled s 300) ", height " (scaled s 56) "!")]]
                                  [[preview (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 56))]]))
         row            (seesaw/border-panel :id (keyword (str "player-" n))
-                                            :background Color/BLACK
+                                            :background palette/black
                                             :west info
                                             :center wave-panel)
         md-listener    (reify TrackMetadataListener
@@ -737,7 +738,7 @@
                                  (seesaw/config! label :text (media-description slot-reference)))))))]
 
     ;; Separate the stacked rows, and remember the information block so the window can tell how wide it is.
-    (.setBorder ^JComponent row (javax.swing.BorderFactory/createMatteBorder 0 0 1 0 Color/DARK_GRAY))
+    (.setBorder ^JComponent row (javax.swing.BorderFactory/createMatteBorder 0 0 1 0 palette/outline))
     (.putClientProperty ^JComponent row ::info info)
 
     ;; Display the magnify cursor over the waveform detail component,
@@ -1003,6 +1004,7 @@
     (util/load-fonts)
     (let [^JFrame root  (seesaw/frame :title "Player Status"
                                       :on-close :dispose)
+          _             (util/set-window-icon! root)
           no-players    (build-no-player-indicator)
           detail-zooms  (atom {})
           ;; :scale and :cells describe the current cells, :chan shuts them down, :natural is their size

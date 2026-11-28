@@ -30,8 +30,6 @@ The following expression worked when I was running it locally on the same machin
 (swap! globals assoc :touch-osc (osc/osc-client "localhost" 9801))
 ----
 
-TIP: Be sure you’re using version 7.4.0 or later of Beat Link Trigger when trying this! In working on this integration example I discovered a problem working with trigger globals, which had probably been around since the Show interface was added.
-
 [[global-shutdown-expression]]
 == Global Shutdown Expression
 
@@ -119,11 +117,5 @@ image::TouchOSCTriggers.png[TouchOSC Track Info Triggers,916,417]
 
 == Next Steps
 
-My normal instincts would be to create some shared functions to reduce duplication of code between the triggers, and make it easier to add new ones, changing a single parameter.
-It would also be possible to package this up in a show file, using the new mechanism that allows shows to contribute raw triggers to the Triggers window while they are open, and add a simple GUI for configuring the TouchOSC hostname and port number.
-This would also allow people to make use of this integration without interfering with other things they have configured in the Triggers window.
-
-But that would not save all that much here, and would add to the complexity that people need to understand.
-As I noted in the instructions above, it should be clear how you could add more triggers to work with more players and more rows in your TouchOSC layout. Please https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[let us know on Zulip] if you explore that, and about other interesting directions you might take this!
-
-And if anyone would be interested in help packaging this up as a standalone show file as described above, with support for up to six players, definitely get in touch, and we can work on it.
+You could create some shared functions to reduce duplication of code between the triggers, and make it easier to add new ones by changing a single parameter.
+It should be clear how to add more triggers to work with more players and more rows in your TouchOSC layout.

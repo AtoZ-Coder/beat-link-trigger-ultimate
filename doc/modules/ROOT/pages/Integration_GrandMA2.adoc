@@ -128,9 +128,7 @@ To have the speed set to zero when playback stops, set the trigger’s Deactivat
 (set-gm-tempo 0.0)
 ----
 
-If you have other things that you want to happen when particular tracks start or stop playing or reach particular sections, then you want to set up a xref:Shows.adoc[Show].
-If you really want to do it the older, more complicated way, then you can set up other triggers that send whatever commands you like in their Activation and Deactivation expressions using the `send-gm-command` function that was created by the Global Setup Expression, and configure them to be active only when a CDJ is playing a particular track, or is within a particular range of beats within that track, as shown in xref:Matching.adoc[Matching Tracks Manually].
+If you have other things that you want to happen when particular tracks start or stop playing or reach particular sections, set up other triggers that send whatever commands you like in their Activation and Deactivation expressions using the `send-gm-command` function that was created by the Global Setup Expression, and configure them to be active only when a CDJ is playing a particular track, or is within a particular range of beats within that track, as shown in xref:Matching.adoc[Matching Tracks].
 This allows you to have certain looks called up automatically when the right parts of the right tracks are played.
-But honestly, learn about Shows, they are so much easier to set up, and do all that work for you!
 
 TIP: If you jumped to this section to learn about how to integrate the lighting desk with CDJs, and you think it looks promising, you will want to go back and read this entire user guide to get a better understanding of how to make your triggers activate, and the other things you can do with Beat Link Trigger.

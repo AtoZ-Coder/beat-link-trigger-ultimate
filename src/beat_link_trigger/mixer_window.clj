@@ -1,0 +1,204 @@
+(ns beat-link-trigger.mixer-window
+  "The Mixer window: live channel strips for a DJM-A9 when its MIDI data
+  is available, and the Pro DJ Link on-air flags in every case. When no
+  MIDI source is found it says so in one line and keeps showing what
+  the network gives us."
+  (:require [beat-link-trigger.mixer :as mixer]
+            [beat-link-trigger.palette :as palette]
+            [beat-link-trigger.util :as util]
+            [seesaw.core :as seesaw]
+            [seesaw.mig :as mig]
+            [taoensso.timbre :as timbre])
+  (:import [java.awt BasicStroke Color Font Graphics2D RenderingHints]
+           [java.awt.geom RoundRectangle2D$Double]
+           [javax.swing JFrame JPanel]))
+
+(defonce ^{:private true :doc "The window, once created."} window (atom nil))
+
+(def ^:private knob-rows
+  "The knobs drawn as bars in each strip, top to bottom. Centered knobs
+  draw from the middle, since 12 o'clock is their neutral spot."
+  [[:trim "TRIM" false]
+   [:high "HI" true]
+   [:mid "MID" true]
+   [:low "LOW" true]
+   [:color "COLOR" true]])
+
+(defn- fill-round
+  [^Graphics2D g ^Color color x y w h]
+  (.setColor g color)
+  (.fill g (RoundRectangle2D$Double. x y w h 6 6)))
+
+(defn- draw-round
+  [^Graphics2D g ^Color color x y w h]
+  (.setColor g color)
+  (.draw g (RoundRectangle2D$Double. x y w h 6 6)))
+
+(defn- draw-bar
+  "Draws a horizontal knob bar. `value` is 0 to 1 or `nil` (not seen yet)."
+  [^Graphics2D g x y w h value centered? live?]
+  (fill-round g palette/surface x y w h)
+  (when value
+    (let [color (if live? palette/blue palette/outline)]
+      (if centered?
+        (let [mid (+ x (/ w 2.0))
+              end (+ x (* w value))]
+          (fill-round g color (min mid end) y (max 2.0 (Math/abs (- end mid))) h))
+        (fill-round g color x y (max 2.0 (* w value)) h))))
+  (when centered?
+    (.setColor g palette/muted)
+    (.fillRect g (int (+ x (/ w 2.0))) (int y) 1 (int h))))
+
+(defn- draw-string
+  [^Graphics2D g ^String s ^Color color x y]
+  (.setColor g color)
+  (.drawString g s (int x) (int y)))
+
+(defn- draw-strip
+  [^Graphics2D g ch {:keys [fader on-air audible assign] :as controls} x y w h live?]
+  (let [pad     (* w 0.08)
+        inner-x (+ x pad)
+        inner-w (- w (* 2 pad))
+        font-h  (max 11 (min 18 (int (/ w 9))))]
+    (draw-round g palette/outline x y w h)
+    (.setFont g (Font. Font/SANS_SERIF Font/BOLD font-h))
+    (draw-string g (str "CH " ch) palette/text inner-x (+ y (* font-h 1.6)))
+    ;; On-air badge from Pro DJ Link.
+    (let [bw (* font-h 4.2) bh (* font-h 1.4) bx (- (+ x w) pad bw) by (+ y (* font-h 0.5))]
+      (case on-air
+        true  (do (fill-round g palette/green bx by bw bh)
+                  (draw-string g "ON AIR" Color/BLACK (+ bx (* font-h 0.5)) (+ by (* bh 0.75))))
+        false (do (draw-round g palette/outline bx by bw bh)
+                  (draw-string g "OFF" palette/muted (+ bx (* font-h 0.5)) (+ by (* bh 0.75))))
+        (draw-string g "no player" palette/muted (+ bx (* font-h 0.2)) (+ by (* bh 0.75)))))
+    (.setFont g (Font. Font/SANS_SERIF Font/PLAIN (max 10 (int (* font-h 0.75)))))
+    (let [top      (+ y (* font-h 2.6))
+          row-h    (* font-h 1.7)
+          label-w  (* font-h 3.2)
+          bar-x    (+ inner-x label-w)
+          bar-w    (- inner-w label-w)]
+      (doseq [[i [k label centered?]] (map-indexed vector knob-rows)]
+        (let [ry (+ top (* i row-h))]
+          (draw-string g label palette/muted inner-x (+ ry (* row-h 0.55)))
+          (draw-bar g bar-x (+ ry (* row-h 0.15)) bar-w (* row-h 0.5) (get controls k) centered? live?)))
+      ;; Fader and audible level, side by side, filling the rest.
+      (let [ftop  (+ top (* (count knob-rows) row-h) (* font-h 0.6))
+            fbot  (- (+ y h) (* font-h 2.2))
+            fh    (max 10.0 (- fbot ftop))
+            col-w (/ (- inner-w pad) 2.0)
+            ax    (+ inner-x col-w pad)]
+        (fill-round g palette/surface inner-x ftop col-w fh)
+        (when fader
+          (let [fill (* fh fader)]
+            (fill-round g (if live? palette/light-blue palette/outline) inner-x (- (+ ftop fh) fill) col-w fill)))
+        (fill-round g palette/surface ax ftop col-w fh)
+        (when audible
+          (let [fill (* fh audible)]
+            (fill-round g (if (pos? audible) palette/green palette/outline) ax (- (+ ftop fh) fill) col-w fill)))
+        (draw-string g "FADER" palette/muted inner-x (+ fbot (* font-h 1.0)))
+        (draw-string g "AUDIBLE" palette/muted ax (+ fbot (* font-h 1.0)))
+        (when assign
+          (draw-string g (str "XF " ({:a "A" :thru "THRU" :b "B"} assign)) palette/muted
+                       inner-x (+ fbot (* font-h 1.9))))))))
+
+(defn- draw-crossfader
+  [^Graphics2D g {:keys [crossfader master]} x y w h live?]
+  (let [font-h (max 11 (min 16 (int (/ h 2.2))))
+        label-w (* font-h 7)
+        bar-x  (+ x label-w)
+        bar-w  (- w label-w (* font-h 9))
+        bar-h  (* h 0.35)
+        bar-y  (+ y (/ (- h bar-h) 2))]
+    (.setFont g (Font. Font/SANS_SERIF Font/PLAIN font-h))
+    (draw-string g "CROSSFADER" palette/muted x (+ y (* h 0.62)))
+    (fill-round g palette/surface bar-x bar-y bar-w bar-h)
+    (.setColor g palette/muted)
+    (.fillRect g (int (+ bar-x (/ bar-w 2))) (int bar-y) 1 (int bar-h))
+    (when crossfader
+      (let [kx (+ bar-x (* (- bar-w 10) crossfader))]
+        (fill-round g (if live? palette/light-blue palette/outline) kx (- bar-y 3) 10 (+ bar-h 6))))
+    (let [mx (+ bar-x bar-w (* font-h 1.2))]
+      (draw-string g "MASTER" palette/muted mx (+ y (* h 0.62)))
+      (draw-bar g (+ mx (* font-h 4.2)) bar-y (* font-h 3.6) bar-h master false live?))))
+
+(defn- paint-mixer
+  [^JPanel panel ^Graphics2D g]
+  (let [{:keys [availability network channels global]} (mixer/snapshot)
+        live?  (:available? availability)
+        w      (.getWidth panel)
+        h      (.getHeight panel)
+        margin 12
+        line-h 22]
+    (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
+    (.setRenderingHint g RenderingHints/KEY_TEXT_ANTIALIASING RenderingHints/VALUE_TEXT_ANTIALIAS_ON)
+    (.setColor g palette/black)
+    (.fillRect g 0 0 w h)
+    (.setStroke g (BasicStroke. 1.0))
+    (.setFont g (Font. Font/SANS_SERIF Font/PLAIN 13))
+    (draw-string g (:text availability) (if live? palette/green palette/muted) margin (+ margin 13))
+    (draw-string g (if network
+                     (str "Network: " (:name network)
+                          (when-let [bpm (:bpm network)] (format "  %.1f BPM" bpm))
+                          (when (:master? network) "  tempo master"))
+                     "Network: no mixer status packets")
+                 palette/muted margin (+ margin 13 line-h))
+    (let [top     (+ margin (* 2 line-h) 8)
+          xf-h    (if live? 40 0)
+          strip-h (- h top margin xf-h (if live? 8 0))
+          gap     10
+          strip-w (/ (- w (* 2 margin) (* 3 gap)) 4.0)]
+      (doseq [[i ch] (map-indexed vector (keys channels))]
+        (draw-strip g ch (get channels ch) (+ margin (* i (+ strip-w gap))) top strip-w (max 120 strip-h) live?))
+      (when live?
+        (draw-crossfader g global margin (- h margin xf-h) (- w (* 2 margin)) xf-h live?)))))
+
+(defn- create-window
+  []
+  (let [cfg     @mixer/config
+        canvas  (proxy [JPanel] []
+                  (paintComponent [g]
+                    (try
+                      (paint-mixer this g)
+                      (catch Throwable t
+                        (timbre/debug t "Problem drawing mixer")))))
+        usb     (seesaw/checkbox :text "Read A9 over USB" :selected? (:usb-enabled? cfg)
+                                 :tip "Looks for a MIDI input named DJM and opens it when it appears.")
+        osc     (seesaw/checkbox :text "Listen for network bridge on OSC port" :selected? (:osc-enabled? cfg))
+        port    (seesaw/spinner :model (seesaw/spinner-model (long (:osc-port cfg)) :from 1024 :to 65535))
+        channel (seesaw/combobox :model (cons "Any" (range 1 17))
+                                 :tip "Must match My Settings > MIDI > Channel on the mixer, or Any.")
+        apply!  (fn [_]
+                  (let [ch (seesaw/selection channel)]
+                    (mixer/configure! {:usb-enabled? (seesaw/value usb)
+                                       :osc-enabled? (seesaw/value osc)
+                                       :osc-port     (long (seesaw/value port))
+                                       :midi-channel (when (number? ch) ch)})))
+        ^JFrame root (seesaw/frame :title "Mixer" :on-close :hide
+                                   :size [820 :by 620]
+                                   :content (seesaw/border-panel
+                                             :center canvas
+                                             :south (mig/mig-panel
+                                                     :items [[usb "wrap"]
+                                                             [osc "split 2"] [port "wrap"]
+                                                             ["MIDI channel:" "split 2"] [channel "wrap"]])))
+        timer   (seesaw/timer (fn [_] (when (.isShowing root) (.repaint canvas)) nil) :delay 50)]
+    (util/set-window-icon! root)
+    (.setMinimumSize root (java.awt.Dimension. 520 420))
+    (seesaw/selection! channel (or (:midi-channel cfg) "Any"))
+    (doseq [w [usb osc]] (seesaw/listen w :item-state-changed apply!))
+    (seesaw/listen channel :action-performed apply!)
+    (seesaw/listen port :state-changed apply!)
+    (seesaw/listen root :window-closed (fn [_] (.stop ^javax.swing.Timer timer)))
+    (.setLocationRelativeTo root nil)
+    root))
+
+(defn show-window
+  "Opens the Mixer window, creating it the first time."
+  []
+  (seesaw/invoke-later
+   (try
+     (let [^JFrame frame (or @window (reset! window (create-window)))]
+       (seesaw/show! frame)
+       (.toFront frame))
+     (catch Throwable t
+       (timbre/error t "Problem opening Mixer window")))))

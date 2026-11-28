@@ -1,9 +1,12 @@
-= Beat Link Trigger User Guide
+= Beat Link Trigger Ultimate User Guide
 James Elliott <james@deepsymmetry.org>
 
-This is an introduction to the Beat Link Trigger interface and expression programming environment.
-It shows some ways you can use it, but as an open-ended environment, the possibilities are endless.
-If you have questions or other approaches you’d like to share, please post to the https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[Zulip channel].
+Beat Link Trigger Ultimate watches Pioneer DJ Link players and sends OSC and MIDI timecode to lighting, video, and show software.
+It is built for live shows: it runs fully offline on the show network, never sends commands to the players, and stays open and reconnects by itself when players drop off.
+
+This guide is adapted from the Beat Link Trigger user guide by James Elliott of http://deepsymmetry.org[Deep Symmetry].
+Pages for features this version removed (show files, cues, phrase triggers, MIDI note and CC output, player remote control) are gone.
+For the original, full guide, see https://blt-guide.deepsymmetry.org/[blt-guide.deepsymmetry.org].
 
 ifndef::loader-assembler[]
 To keep page sizes manageable, this guide is split into several pages.
@@ -65,8 +68,8 @@ image::FindingDevices.png[Looking for devices,512,512]
 NOTE: Your window may not look exactly like this, for reasons that go beyond host operating system differences.
 Starting with BLT version 8 you can choose different user interface themes in the xref:Settings.adoc[], so be ready for variations from the screenshots.
 
-If you just wanted to work on setting up your triggers, expressions, or shows, and don’t have any actual players handy, you can click btn:[Continue Offline] to work in an offline mode.
-Your triggers won’t actually fire, but you can do all the configuration and editing that you need, and you can load tracks into your shows using rekordbox USB and SD media.
+If you want to set up your triggers and expressions without any players handy, click btn:[Continue Offline] to work in offline mode.
+Your triggers won’t fire, but you can do all the configuration and editing that you need.
 
 If no DJ Link devices can be found after about twenty seconds of searching, it probably means something is misconfigured on your network, so Beat Link Trigger will replace the window with a troubleshooting version that looks like this:
 
@@ -80,7 +83,7 @@ If you are not on a network with a DHCP server, for example, the players will as
 While you work on making sure your network interfaces and cables are configured properly, Beat Link Trigger is continuing to watch for devices, so as soon as you get the issue sorted out, it will go online.
 And as noted above, if that isn’t going to happen, you can click btn:[Continue Offline] to work in an offline mode, or you can click btn:[Quit] to give up and try again later, perhaps in a different setting.
 
-Once a device is found, or you choose to continue offline, the xref:Triggers.adoc[] window opens, in the same configuration that you left it the last time you used the program, and any xref:Shows.adoc[Show files] you had open will be reopened as well.
+Once a device is found, or you choose to continue offline, the xref:Triggers.adoc[] window opens, in the same configuration that you left it the last time you used the program.
 
 TIP: If you want to use Opus Quad hardware, even though it doesn’t really support the Pro DJ Link protocol, you can now use some BLT features with it as long as you create and attach metadata archives of any USBs you are using, as discussed xref:OpusQuad.adoc[here].
 
@@ -92,12 +95,8 @@ Giving it the argument `-h` or `--help` causes it to print out all the available
 
 ----
 java -jar beat-link-trigger.jar --help
-Beat Link Trigger 7.2.2 Sun Oct 01 18:39:28 CDT 2023
-
 Options:
   -o, --offline        Start in offline mode
-  -s, --show FILE      Open addtitional show after startup
-  -S, --suppress       Do not reopen shows from previous run
       --reset FILE     Write saved configuration to file and clear it
   -c, --config FILE    Use specified configuration file
   -h, --help           Display help information and exit
@@ -108,27 +107,21 @@ Please see https://github.com/Deep-Symmetry/beat-link-trigger for user guide.
 The `-o` or `--offline` option allows you to skip the attempt to find a DJ Link network, and go right into offline editing mode.
 You can connect later as described <<connecting-later,below>> if desired.
 
-The `-s` or `--show` option can be combined with the path to a show file to tell BLT to open that show as well as any of the shows that were open when you last used it.
-You can use this option as many times as you like to open multiple new shows.
-
-If you don't want the shows that were open during the last session to be reopened, you can prevent that by supplying the `-S` or `--suppress` option.
-(This works regardless of whether you are listing shows that you do want opened.)
-
 If there is a problem with your saved configuration that is preventing BLT from starting properly, you can use the `--reset` option along with a file path to tell BLT to write the current configuration to the specified file (whose name must end with `.blt`), and then start up with a blank configuration.
 You can either try to manually edit the exported configuration file to fix the problem (it is saved as https://github.com/edn-format/edn[EDN], a text format), extract expressions and elements you want to save, or reopen it unchanged later if there is a fix to BLT itself that solves the problem.
 
-Finally, if you want to start with a different configuration (which includes all your triggers, global expressions and shared functions, as well as window positions and set of open shows), you can use the `-c` or `--config` option to specify the path to the exported configuration file you want to use.
+Finally, if you want to start with a different configuration (which includes all your triggers, global expressions and shared functions, as well as window positions), you can use the `-c` or `--config` option to specify the path to the exported configuration file you want to use.
 This will replace the current configuration, so if there is anything you want to preserve in that, be sure to do that with the `--reset` option, unless you have already xref:Debugging.adoc#saving-and-loading[saved it from within BLT].
 
 [TIP]
 ====
 If you are using the Mac application version of Beat Link Trigger, you can still give it command line arguments by opening a Terminal window and executing commands like:
 
-    Beat\ Link\ Trigger.app/Contents/MacOS/Beat\ Link\ Trigger --offline
+    /Applications/Beat\ Link\ Trigger\ Ultimate.app/Contents/MacOS/Beat\ Link\ Trigger\ Ultimate --offline
 
 You can also use the macOS `open` command to achieve this without having to specify the path to and through the `.app` bundle, but this approach prevents any of the application’s text output from appearing in the terminal:
 
-    open -a "Beat Link Trigger" --args --offline
+    open -a "Beat Link Trigger Ultimate" --args --offline
 
 In Windows, you can pass command-line arguments by using the Command Prompt window to invoke `Beat Link Trigger.exe` as the command, adding any arguments you’d like after that.
 As with the macOS `open` command, however, you will not be able to see any output that BLT writes back to you.
@@ -137,17 +130,20 @@ As with the macOS `open` command, however, you will not be able to see any outpu
 [#connecting-later]
 === Connecting Later
 
-If you connect to a DJ Link network after a period of working on your shows and triggers in offline mode, you can take Beat Link Trigger online by checking menu:Network[Online?]
+If you connect to a DJ Link network after a period of working on your triggers in offline mode, you can take Beat Link Trigger online by checking menu:Network[Online?]
 
 image::GoingOnline.png[Going Online,360,220]
 
 You can also go offline at any time by un-checking the menu option.
 
-[TIP]
-====
-If there has been a disruption to the network, and you seem to have lost contact with the players, taking Beat Link Trigger offline and then going back online can often solve the problem.
-It will generally try to do this for you automatically when it loses contact with the last DJ Link device.
-====
+[#automatic-reconnect]
+=== Automatic Reconnect
+
+When the last player drops off the network (a cable is pulled, a switch reboots, the players are power cycled), the app does not close or hide any windows.
+The status bar at the top of the Triggers window shows “Players offline. Reconnecting automatically when a player appears,” and the app goes back online by itself as soon as a player reappears.
+Triggers, the Player Status window, and MIDI timecode pick up again without any action from you.
+
+If you take the app offline yourself with menu:Network[Online?], it stays offline until you go online again.
 
 [#checking-player-number]
 === Checking your Player Number
@@ -157,7 +153,7 @@ Once you have successfully taken Beat Link Trigger online, you can see what Play
 Whenever it is checked, the Player Number being used by Beat Link is shown there.
 
 Most of the time you will want to be using the self-assigned device number Player 7, as shown here, because that is compatible with big shows where there are four real players in use (or even six, if they are all CDJ-3000s).
-However, if you want to do things like letting an Ableton Link session become the Tempo Master and xref:Link.adoc#full-sync[control the speed] and beat sync of the players, or display metadata for CD and other non-rekordbox tracks, you will need to use a real player number in the range 1–4, which may require you to turn off one of the other players.
+If you need to display metadata for CD and other non-rekordbox tracks, you will need to use a real player number in the range 1–4, which may require you to turn off one of the other players.
 
 [#fixing-network-problems]
 == Fixing Network Problems
@@ -170,7 +166,7 @@ That could mean anything from plugging a single player directly into the LAN ada
 By far the most common problems involve configuration issues with the network adapter on the computer running Beat Link Trigger.
 So here is a list of things to think about and watch out for.
 
-TIP: If you are still stuck after following this advice, you can ask for help in the https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[Zulip channel].
+TIP: If you are still stuck after following this advice, you can open an https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/issues[issue].
 
 === Use a Separate Network for your DJ gear
 
@@ -179,7 +175,6 @@ Connect all the DJ gear and that network adapter to that one switch.
 Make sure that switch isn’t connected to other switches/routers, this can make the Pro-DJ Link traffic go bananas.
 
 WARNING: Do not use Wi-Fi for any of your network segments.
-I thought everyone would know this, but I end up spending a lot of time helping people in the https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[discussion community] who are trying to figure out why nothing is working well, and who turn out to be using Wi-Fi.
 You just can't do that with DJ Link.
 Wi-Fi has latency and collision issues that destroy the ability to reliably interact with DJ gear.
 Don't try, especially not if you are performing with an audience.
@@ -255,53 +250,25 @@ You will want to look for conflicts on ports 50000, 50001, and 50002 (and rememb
 ****
 
 [#what-next]
-== What Next?
+== Credits
 
-Hopefully this guide has been enough to get you started, and thinking about interesting ways you can synchronize your CDJs with other elements of your show.
-(If you have not yet read the other pages in the guide, please do so, either using the navigation links in each page—like the “Learning More” link right above—or by exploring the navigation menu on the left.)
+Beat Link Trigger Ultimate is a fork of https://github.com/Deep-Symmetry/beat-link-trigger[Beat Link Trigger], created by James Elliott and http://deepsymmetry.org[Deep Symmetry, LLC], and built on their https://github.com/Deep-Symmetry/beat-link[Beat Link] library.
+Nearly everything in this app, and most of this guide, is their work.
+If it helps your shows, consider supporting the original project: https://liberapay.com/deep-symmetry/donate[Liberapay] or https://www.paypal.com/donate/?hosted_button_id=J26G6ULJKV8RL[PayPal].
 
-If you have any thoughts, questions, your own integration examples, or even crazy ideas, please share them in the https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[Zulip channel]!
-
-If you find what seems to be an actual problem with the software, please start by discussing it on https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[Zulip], and if the community there agrees that it’s appropriate to do so, open an https://github.com/Deep-Symmetry/beat-link-trigger/issues[Issue], or at least check whether someone else already has.
-
-Thanks for reading this, and have fun with Beat Link Trigger! I hope to hear from you.
-
-=== Funding
-
-Beat Link Trigger is, and will remain, completely free and open-source.
-If it has helped you, taught you something, or pleased you, let us know and share some of your discoveries and code as described above.
-If you’d like to financially support its ongoing development, you are welcome (but by no means obligated) to donate towards the hundreds of hours of research, development, and writing that have already been invested.
-Or perhaps to facilitate future efforts, tools, toys, and time to explore.
-
-ifndef::loader-assembler[]
-+++
-<a href="https://liberapay.com/deep-symmetry/donate"><img style="vertical-align:middle" alt="Donate using Liberapay"
-    src="https://liberapay.com/assets/widgets/donate.svg"></a> using Liberapay, or
-<a href="https://www.paypal.com/donate/?hosted_button_id=J26G6ULJKV8RL"><img
-    style="vertical-align:middle"
-    alt="Donate" src="https://www.paypalobjects.com/en_US/i/btn/btn_donate_SM.gif"></a> using PayPal
-+++
-endif::[]
-
-ifdef::loader-assembler[]
-****
-[.text-center]
-https://liberapay.com/deep-symmetry/donate[Donate] using Liberapay, or https://www.paypal.com/donate/?hosted_button_id=J26G6ULJKV8RL[Donate] using PayPal.
-****
-endif::[]
-
-
-> If enough people jump on board, we may even be able to get an XDJ-AZ to experiment with, although that’s an unlikely stretch goal.
+Report problems with this version as an https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/issues[issue on its GitHub page], not to Deep Symmetry.
 
 == License
 
 image:DS-logo-bw-200.png[Deep Symmetry logo,200,124,float=right]
 Copyright © {page-copyright} http://deepsymmetry.org[Deep Symmetry, LLC]
 
+Changes for Beat Link Trigger Ultimate © 2026 the Beat Link Trigger Ultimate contributors, distributed under the same license.
+
 Distributed under the https://opensource.org/licenses/EPL-2.0[Eclipse Public License 2.0].
 By using this software in any fashion, you are agreeing to be bound by the terms of this license.
 You must not remove this notice, or any other, from this software. A copy of the license
-can be found in https://github.com/Deep-Symmetry/beat-link-trigger/blob/main/LICENSE[LICENSE] within this project.
+can be found in https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/blob/main/LICENSE[LICENSE] within this project.
 
 
 == Library Licenses
