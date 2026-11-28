@@ -279,13 +279,13 @@
   (set syncable-devices))
 
 (defn- enable-pioneer-sync-controls
-  "Updates the Pioneer device sync/master control buttons to reflect
-  whether we are currently online, which controls whether they are
-  functional."
-  [enabled]
+  "The Pioneer device sync/master indicators are display-only: BLT no
+  longer sends sync or tempo master commands to players, so they are
+  always disabled, whatever the online state."
+  [_enabled]
   (doseq [i syncable-devices]
-    (seesaw/config! (seesaw/select @carabiner-window [(keyword (str "#sync-" i))]) :enabled? enabled)
-    (seesaw/config! (seesaw/select @carabiner-window [(keyword (str "#master-" i))]) :enabled? enabled)))
+    (seesaw/config! (seesaw/select @carabiner-window [(keyword (str "#sync-" i))]) :enabled? false)
+    (seesaw/config! (seesaw/select @carabiner-window [(keyword (str "#master-" i))]) :enabled? false)))
 
 (def ^:private virtual-cdj-lifecycle-listener
   "Responds to the Virtual CDJ starting or stopping so we can enable or
@@ -366,33 +366,6 @@
           (timbre/warn e "Problem updating Carabiner device Sync/Master button states.")))
       (recur))))
 
-(defn- sync-box-changed
-  "Called when one of the device Sync checkboxes has been toggled. Makes
-  sure the corresponding device's sync state is in agreement (we may
-  not need to do anything, because our state change may be in response
-  to a report from the device itself.)"
-  [^ItemEvent event ^Long device]
-  (when (.isRunning virtual-cdj)  ; Ignore initial setup events if we aren't even online.
-    (when-let [latest-status (.getLatestStatusFor virtual-cdj device)]
-      (let [selected (= (.getStateChange event) ItemEvent/SELECTED)
-            enabled  (.isSynced latest-status)]
-        (when (not= selected enabled)
-          (swap! state assoc-in [:sync-command-sent device] (System/currentTimeMillis))
-          (.sendSyncModeCommand virtual-cdj device selected))))))
-
-(defn- master-button-changed
-  "Called when one of the device Master radio buttons has been toggled. Makes
-  sure the corresponding device's Master state is in agreement (we may
-  not need to do anything, because our state change may be in response
-  to a report from the device itself.)"
-  [^ItemEvent event ^Long device]
-  (when (.isRunning virtual-cdj)  ; Ignore initial setup events if we aren't even online.
-    (when-let [latest-status (.getLatestStatusFor virtual-cdj device)]
-      (when (= (.getStateChange event) ItemEvent/SELECTED)  ; This is the new master
-        (when-not (.isTempoMaster latest-status)  ; But it doesn't know it yet
-          (swap! state assoc :master-command-sent (System/currentTimeMillis))
-          (.appointTempoMaster virtual-cdj device))))))
-
 (defn- build-device-sync-rows
   "Creates the GUI elements which allow you to view and manipulate the
   sync and tempo master states of the Pioneer devies found on the
@@ -403,12 +376,10 @@
          (for [device syncable-devices]
            (let [label (if (= device 33) "Mixer:" (str "Player " device " :"))]
              [[(seesaw/label :id (keyword (str "player-" device)) :text label) "align right"]
-              [(seesaw/checkbox :id (keyword (str "sync-" device)) :text "Sync"
-                                :listen [:item-state-changed (fn [^ItemEvent e]
-                                                               (sync-box-changed e device))])]
-              [(seesaw/radio :id (keyword (str "master-" device)) :text "Master" :group group
-                             :listen [:item-state-changed (fn [^ItemEvent e]
-                                                            (master-button-changed e device))]) "wrap"]]))))
+              ;; Display-only: these show the player's state but never send commands to it.
+              [(seesaw/checkbox :id (keyword (str "sync-" device)) :text "Sync" :enabled? false)]
+              [(seesaw/radio :id (keyword (str "master-" device)) :text "Master" :group group :enabled? false)
+               "wrap"]]))))
 
 (defonce ^{:private true
            :doc "Responds to the coming and going of devices, updating visibility of
@@ -535,7 +506,7 @@
 
                                  [(seesaw/label :text "Sync Mode:") "align right"]
                                  [(seesaw/combobox :id :sync-mode
-                                                   :model ["Off" "Triggers" "Passive" "Full"] :enabled? false
+                                                   :model ["Off" "Triggers" "Passive"] :enabled? false
                                                    :listen [:item-state-changed
                                                             (fn [^ItemEvent e]
                                                               (when (= (.getStateChange e) ItemEvent/SELECTED)
@@ -665,7 +636,8 @@
 (defn sync-mode
   "Check or change the sync mode of Carabiner, for use by custom
   expressions. With no arguments, returns the current sync mode, one
-  of `:off`, `:triggers`, `:passive`, or `:full`. If the `mode`
+  of `:off`, `:triggers`, or `:passive` (Full mode, which made the
+  players follow Ableton Link, has been removed). If the `mode`
   argument is supplied, tries to choose the specified sync mode. This
   throws an exception if it is not currently possible to change sync
   mode (e.g. not connected to Carabiner, or BLT is offline), or if the
@@ -679,14 +651,11 @@
    (if-let [value (get {:off      "Off"
                         :manual   "Triggers"  ; In case someone is used to the beat-carabiner version.
                         :passive  "Passive"
-                        :full     "Full"
                         :triggers "Triggers"}
                        mode)]
      (do
        (require-connection)
        (require-online)
-       (when (and (= mode :full) (not (sending-status?)))
-         (throw (Exception. "Must be using a real player number to enable Full Carabiner sync.")))
        (seesaw/invoke-now
         (seesaw/value! (seesaw/select @carabiner-window [:#sync-mode]) value)))
      (throw (Exception. (str "Unrecognized sync mode: " mode))))))
@@ -750,8 +719,8 @@
    (if-let [status (.getLatestStatusFor virtual-cdj device)]
      (.isSynced status)
      (throw (Exception. (str "Device " device " not found on network.")))))
-  ([^Long device ^Boolean sync?]
-   (.sendSyncModeCommand virtual-cdj device sync?)))
+  ([^Long _device ^Boolean _sync?]
+   (throw (UnsupportedOperationException. "Sending Sync commands to players has been removed."))))
 
 (defn master-device
   "Helper function to make it easy to check the Master state of a
@@ -763,7 +732,7 @@
     (throw (Exception. (str "Device " device " not found on network.")))))
 
 (defn appoint-master-device
-  "Helper function to make it easy to tell a Pioneer device to become
-  Tempo Master by passing its number."
-  [^Long device]
-  (.appointTempoMaster virtual-cdj device))
+  "Telling a Pioneer device to become Tempo Master has been removed, so
+  BLT never changes the players. Always throws."
+  [^Long _device]
+  (throw (UnsupportedOperationException. "Appointing a player as Tempo Master has been removed.")))

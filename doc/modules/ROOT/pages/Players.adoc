@@ -5,8 +5,6 @@ Beat Link Trigger can take advantage of track metadata and related information f
 
 image:PlayerStatus.png[Player Status Window,599,842]
 
-You can adjust many player settings, for example to establish a standard configuration in between DJ sets, by choosing menu:Network[Load Settings on Player]. These options are described in more depth later in this section
-
 As shown in the example view above, the Player Status window can be a valuable resource on its own for running visuals for a show, even if you don’t have any triggers set up.
 
 Only players currently visible on the network will appear in this window.
@@ -92,19 +90,6 @@ If you have four players on the network, you will also have to turn one of them 
 
 This version of Beat Link Trigger does not tell players to load tracks.
 The Load Track on Player window and the Load Track from Here on a Player menu were removed, so the software only watches the decks and never changes what is loaded on them during a show.
-
-[#loading-settings]
-== Loading Player Settings
-
-If you would like to apply a standard group of settings to a player, for example you always want to have DJs find your gear in a particular state when they are starting to mix, regardless of what the previous DJ may have adjusted, you can choose menu:Network[Load Settings on Player] to bring up the My Settings window.
-
-This window displays all the DJ preference settings that can be configured on a player over the network.
-(Not all players will necessarily support all of these features; consult the player and rekordbox manuals for details about them, although to be honest it took some experimenting for me to figure out what some of them meant).
-
-Beat Link Trigger remembers the settings you have chosen as part of the Triggers window configuration, so they will persist between times you run the program.
-
-Once you have the settings configured the way you want them, you can choose a currently-connected player in the menu:Load on:[] menu, and click the btn:[Load] button to tell it to load them.
-The player will instantly apply any of the settings that it understands.
 
 [#auto-open]
 == Automatically Opening Player Status
