@@ -17,6 +17,7 @@
             [beat-link-trigger.show :as show]
             [beat-link-trigger.show-util :as show-util]
             [beat-link-trigger.prefs :as prefs]
+            [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [beat-carabiner.core :as beat-carabiner]
             [clojure.java.browse]
@@ -1765,6 +1766,7 @@
                                                  (seesaw/separator)
                                                  @carabiner-action @overlay-server-action @nrepl-action]
                                          :id :network-menu)
+                            (ui-scale/build-view-menu)
                             (menus/build-help-menu)])))
 
 (defn trigger-global-expressions

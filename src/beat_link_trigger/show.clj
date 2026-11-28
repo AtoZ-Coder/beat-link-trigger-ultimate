@@ -9,6 +9,7 @@
             [beat-link-trigger.menus :as menus]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.track-loader :as loader]
+            [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.show-cues :as cues]
             [beat-link-trigger.show-phrases :as phrases]
             [beat-link-trigger.show-util :as su :refer [latest-show latest-track latest-show-and-track find-cue
@@ -2386,6 +2387,7 @@
                                                              (keys @editors/global-show-editors))
                                                         [(seesaw/separator) inspect-action]))
                             (build-phrase-menu show)
+                            (ui-scale/build-view-menu)
                             (menus/build-help-menu)])))
 
 (defn- update-player-item-visibility
@@ -2882,9 +2884,11 @@
                (.remove menu-bar 2)) ; Remove the entire Phrases menu.
            (do (.insert menu ^JMenu (:import-menu show) 0) ; Restore the Import menu item.
                ;; Restore the Phrases menu. To get it in the right place we need to remove the
-               ;; Help menu first, then restore that last.
-               (.remove menu-bar 2)
-               (.add menu-bar (build-phrase-menu show) 2)
+               ;; View and Help menus first, then restore them after it.
+               (while (> (.getMenuCount menu-bar) 2)
+                 (.remove menu-bar 2))
+               (.add menu-bar (build-phrase-menu show))
+               (.add menu-bar (ui-scale/build-view-menu))
                (.add menu-bar (menus/build-help-menu)))))))))
 
 (defn simulation-state-changed
