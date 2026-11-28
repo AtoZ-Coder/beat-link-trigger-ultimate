@@ -257,7 +257,12 @@
   window and the displays it can be sent to."
   []
   (let [menu (seesaw/menu :text "Move to Display")]
-    (seesaw/listen menu :menu-selected (fn [_] (fill-display-menu menu)))
+    ;; Seesaw has no :menu-selected event, so listen with Swing directly.
+    (.addMenuListener ^javax.swing.JMenu menu
+                      (reify javax.swing.event.MenuListener
+                        (menuSelected [_ _] (fill-display-menu menu))
+                        (menuDeselected [_ _])
+                        (menuCanceled [_ _])))
     menu))
 
 (defn remember-window
