@@ -89,6 +89,24 @@ jobs:
         mkdir -p Input
         cp target/beat-link-trigger.jar Input/beat-link-trigger.jar
 
+    - name: Check the bundled runtime has every Java module the app needs
+      timeout-minutes: 5
+      run: |
+        jlink --add-modules "$java_modules" --output smoke-rt --no-header-files --no-man-pages
+        nss=$(find src -name '*.clj' | sed -e 's#^src/##' -e 's#\.clj$##' -e 's#/#.#g' -e 's#_#-#g' | tr '\n' ' ')
+        smoke-rt/bin/java -Djava.awt.headless=true -cp Input/beat-link-trigger.jar clojure.main -e "
+          (doseq [n '[$nss]]
+            (try (require n)
+              (catch Throwable t
+                (let [msg (str t \" \" (some-> t .getCause))]
+                  (println \"load\" n \"->\" msg)))))
+          (println \"smoke check done\")
+          (System/exit 0)" 2>&1 | tee smoke.log
+        if grep -E "NoClassDefFoundError: (java|javax|jdk|sun)/|ClassNotFoundException: (java|javax|jdk|sun)\." smoke.log; then
+          echo "::error::A Java module is missing from java_modules"
+          exit 1
+        fi
+
     - name: Build unsigned .pkg with jpackage
       run: |
         jpackage --type pkg --name "$app_name" --input Input --main-jar beat-link-trigger.jar \
