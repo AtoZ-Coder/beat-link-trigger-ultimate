@@ -49,6 +49,8 @@ Plug the A9's USB port into the Mac. No driver needed on macOS. The app finds a 
 
 ## Option 2: A9 plugged into an OpenWrt router
 
+Full step-by-step guide with autostart and troubleshooting: [Mixer Bridge on OpenWrt](../../doc/modules/ROOT/pages/MixerBridge.adoc). Short version below.
+
 The router reads the A9's USB MIDI and sends OSC to the laptop. No USB cable to the laptop.
 
 Needs:

@@ -2,6 +2,8 @@
 * xref:Triggers.adoc[Triggers]
 * xref:Players.adoc[The Player Status Window]
 * xref:MidiTimecode.adoc[MIDI Timecode Output]
+* xref:Mixer.adoc[The Mixer Window]
+** xref:MixerBridge.adoc[Mixer Bridge on OpenWrt]
 * xref:Settings.adoc[Settings]
 * xref:Expressions.adoc[Expressions]
 ** xref:ImportingLibraries.adoc[Importing Libraries]

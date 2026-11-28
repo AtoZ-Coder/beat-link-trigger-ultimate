@@ -12,6 +12,7 @@ It is a fork of [Beat Link Trigger](https://github.com/Deep-Symmetry/beat-link-t
 - **Monitors players.** The Player Status window shows every player: track, artist, tempo, pitch, on-air, sync, master, and smooth CDJ-3000 style waveforms. Resize, maximize, and zoom it to fill any screen.
 - **Sends OSC from triggers.** Each trigger watches a player and sends `1` to an OSC `host:port` and `/address` when the player starts, and `0` when it stops. Clojure expressions can send anything else.
 - **Sends MIDI timecode.** MTC follows the active player or a chosen player, at 24, 25, or 30 fps, with a start hour.
+- **Shows DJM-A9 mixer data (optional).** The Mixer window shows faders, EQ, crossfader and on-air per channel. The A9 connects by USB to the computer, or to an OpenWrt router that sends it over the network. Without an A9 it says "MIDI info not available" and everything else works. See [The Mixer Window](doc/modules/ROOT/pages/Mixer.adoc) and [Mixer Bridge on OpenWrt](doc/modules/ROOT/pages/MixerBridge.adoc).
 - **Syncs Ableton Link** through Carabiner, following the players.
 - **Feeds OBS overlays** and writes playlists of what played.
 
