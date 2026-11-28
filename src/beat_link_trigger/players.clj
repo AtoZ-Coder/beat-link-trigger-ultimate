@@ -12,7 +12,8 @@
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
-  (:import [java.awt Color Font Graphics2D RenderingHints]
+  (:import [beat_link_trigger.waveform SharpWaveformDetailComponent SharpWaveformPreviewComponent]
+           [java.awt Color Font Graphics2D RenderingHints]
            [java.awt.event MouseEvent WindowEvent]
            [javax.imageio ImageIO]
            [javax.swing JFrame JLabel]
@@ -437,7 +438,7 @@
   (if-let [^JFrame existing (get @waveform-windows n)]
     (.toFront existing)  ; Already open, just bring to front.
     (let [key          (keyword (str "waveform-detail-" n)) ; Not open yet, so create.
-          wave         (WaveformDetailComponent. n)
+          wave         (SharpWaveformDetailComponent. n)
           zoom-slider  (seesaw/slider :id :zoom :min 1 :max 32 :value 2
                                       :listen [:state-changed #(.setScale wave (seesaw/value %))])
           zoom-panel   (seesaw/border-panel :background Color/black
@@ -581,7 +582,7 @@
   number this row is supposed to display."
   [shutdown-chan n]
   (let [art            (seesaw/canvas :size [80 :by 80] :opaque? false :paint (partial paint-art n))
-        preview        (WaveformPreviewComponent. (int n))
+        preview        (SharpWaveformPreviewComponent. (int n))
         on-air         (seesaw/canvas :size [55 :by 20] :opaque? false :paint (partial paint-on-air n))
         last-on-air    (atom nil)
         beat           (seesaw/canvas :size [55 :by 5] :opaque? false :paint (partial paint-beat n))
@@ -614,7 +615,7 @@
                                       :visible? (not (opus-quad?)))
         sd-label       (seesaw/label :id :sd-label :foreground :white
                                      :text (if (opus-quad?) "" "SD:"))
-        detail         (when @should-show-details (WaveformDetailComponent. (int n)))
+        detail         (when @should-show-details (SharpWaveformDetailComponent. (int n)))
         zoom-slider    (when @should-show-details
                          (seesaw/slider :id :zoom :min 1 :max 32 :value 4
                                         :listen [:state-changed (fn [e]

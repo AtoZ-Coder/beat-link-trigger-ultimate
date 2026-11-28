@@ -55,6 +55,10 @@
                                   "-XX:+UseZGC"]}}
 
   :main beat-link-trigger.BeatLinkTrigger
+
+  ;; Java sources compiled by the "javac" prep task, such as the sharper waveform renderers.
+  :java-source-paths ["java"]
+  :javac-options ["--release" "17" "-Xlint:-serial"]
   :uberjar-name "beat-link-trigger.jar"
 
   ;; Add project name and version information to jar file manifest
