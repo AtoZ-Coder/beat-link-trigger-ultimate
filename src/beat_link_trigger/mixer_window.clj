@@ -63,15 +63,25 @@
     (draw-round g palette/outline x y w h)
     (.setFont g (Font. Font/SANS_SERIF Font/BOLD font-h))
     (draw-string g (str "CH " ch) palette/text inner-x (+ y (* font-h 1.6)))
-    ;; On-air badge from Pro DJ Link.
-    (let [bw (* font-h 4.2) bh (* font-h 1.4) bx (- (+ x w) pad bw) by (+ y (* font-h 0.5))]
+    ;; On-air badge from Pro DJ Link, text centered in it.
+    (let [bw (* font-h 4.2) bh (* font-h 1.4) bx (- (+ x w) pad bw) by (+ y (* font-h 0.5))
+          centered (fn [^String s ^Color color]
+                     (let [fm (.getFontMetrics g)]
+                       (draw-string g s color (+ bx (/ (- bw (.stringWidth fm s)) 2.0))
+                                    (+ by (/ (+ bh (.getAscent fm) (- (.getDescent fm))) 2.0)))))]
       (case on-air
-        true  (do (fill-round g palette/green bx by bw bh)
-                  (draw-string g "ON AIR" Color/BLACK (+ bx (* font-h 0.5)) (+ by (* bh 0.75))))
-        false (do (draw-round g palette/outline bx by bw bh)
-                  (draw-string g "OFF" palette/muted (+ bx (* font-h 0.5)) (+ by (* bh 0.75))))
-        (draw-string g "no player" palette/muted (+ bx (* font-h 0.2)) (+ by (* bh 0.75)))))
+        true  (do (fill-round g palette/green bx by bw bh) (centered "ON AIR" Color/BLACK))
+        false (do (draw-round g palette/outline bx by bw bh) (centered "OFF" palette/muted))
+        (do (.setFont g (Font. Font/SANS_SERIF Font/PLAIN (max 10 (int (* font-h 0.75)))))
+            (centered "no player" palette/muted))))
     (.setFont g (Font. Font/SANS_SERIF Font/PLAIN (max 10 (int (* font-h 0.75)))))
+    (if-not live?
+      ;; No MIDI: only the on-air state, as one wide bar.
+      (let [top (+ y (* font-h 2.8))
+            bh  (- (+ y h) top (* font-h 2.2))]
+        (fill-round g palette/surface inner-x top inner-w bh)
+        (when on-air (fill-round g palette/green inner-x top inner-w bh))
+        (draw-string g "ON AIR" palette/muted inner-x (+ y h (* font-h -1.0))))
     (let [top      (+ y (* font-h 2.6))
           row-h    (* font-h 1.7)
           label-w  (* font-h 3.2)
@@ -99,7 +109,7 @@
         (draw-string g "AUDIBLE" palette/muted ax (+ fbot (* font-h 1.0)))
         (when assign
           (draw-string g (str "XF " ({:a "A" :thru "THRU" :b "B"} assign)) palette/muted
-                       inner-x (+ fbot (* font-h 1.9))))))))
+                       inner-x (+ fbot (* font-h 1.9)))))))))
 
 (defn- draw-crossfader
   [^Graphics2D g {:keys [crossfader master]} x y w h live?]
@@ -117,9 +127,10 @@
     (when crossfader
       (let [kx (+ bar-x (* (- bar-w 10) crossfader))]
         (fill-round g (if live? palette/light-blue palette/outline) kx (- bar-y 3) 10 (+ bar-h 6))))
-    (let [mx (+ bar-x bar-w (* font-h 1.2))]
+    (let [mx (+ bar-x bar-w (* font-h 1.2))
+          lw (.stringWidth (.getFontMetrics g) "MASTER")]
       (draw-string g "MASTER" palette/muted mx (+ y (* h 0.62)))
-      (draw-bar g (+ mx (* font-h 4.2)) bar-y (* font-h 3.6) bar-h master false live?))))
+      (draw-bar g (+ mx lw (* font-h 0.6)) bar-y (- (+ x w) mx lw (* font-h 0.6)) bar-h master false live?))))
 
 (defn- paint-mixer
   [^JPanel panel ^Graphics2D g]
