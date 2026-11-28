@@ -58,8 +58,6 @@ For hot cues, both the letter identifying the hot cue, and the text comment (if 
 
 If you are using a compatible mixer, and it (and the players) are all configured to display their On-Air status, and the player numbers are properly configured to match the mixer channels that they are connected to, then you can use the "On-Air" indication above the player number as an additional hint about when you need to pay attention to it.
 
-TIP: If you are using a mixer that doesn’t support the channels-on-air feature, but does support MIDI, checkout the clever xref:Integration_XoneOnAir.adoc[workaround] that was developed as sn integration example.
-
 [#resizing]
 == Resizing, Maximizing, and Zooming
 
@@ -68,7 +66,7 @@ Once it is bigger or smaller than its natural size, the player sections are scal
 (If you have set `:player-status-columns` in the trigger globals, that column count is always used.)
 Restoring the window to its earlier size returns it to its natural layout.
 
-To scale the whole interface, use menu:View[Zoom In], menu:View[Zoom Out], and menu:View[Actual Size] in the Triggers or Show windows, or their keyboard shortcuts kbd:[Cmd+=], kbd:[Cmd+-] and kbd:[Cmd+0] (kbd:[Ctrl] instead of kbd:[Cmd] on Windows and Linux), which also work while the Player Status window is in front.
+To scale the whole interface, use menu:View[Zoom In], menu:View[Zoom Out], and menu:View[Actual Size] in the Triggers window, or their keyboard shortcuts kbd:[Cmd+=], kbd:[Cmd+-] and kbd:[Cmd+0] (kbd:[Ctrl] instead of kbd:[Cmd] on Windows and Linux), which also work while the Player Status window is in front.
 The zoom you choose is remembered the next time BLT starts.
 menu:View[Maximize / Restore Window] (kbd:[Ctrl+Cmd+F] on the Mac, kbd:[F11] elsewhere) fills the screen with the window in front, or returns it to its earlier size.
 

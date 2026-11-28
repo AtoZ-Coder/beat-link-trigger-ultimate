@@ -978,6 +978,7 @@
     (util/load-fonts)
     (let [^JFrame root  (seesaw/frame :title "Player Status"
                                       :on-close :dispose)
+          _             (util/set-window-icon! root)
           no-players    (build-no-player-indicator)
           detail-zooms  (atom {})
           ;; :scale and :cells describe the current cells, :chan shuts them down, :natural is their size

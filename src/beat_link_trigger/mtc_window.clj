@@ -93,6 +93,7 @@
                                                      [follow "span, wrap"]
                                                      ["Or follow player:" "align right"] [player "wrap"]
                                                      [status "span, gaptop unrelated"]]))
+        _          (util/set-window-icon! root)
         timer      (seesaw/timer (fn [_]
                                    (let [{:keys [source timecode]} @mtc/status]
                                      (seesaw/config! status :text

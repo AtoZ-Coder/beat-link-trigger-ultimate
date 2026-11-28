@@ -6,8 +6,7 @@ The Triggers menu at the top of the window lets you define two categories of exp
 To support that, all Trigger expressions have access to a Clojure http://clojure.org/reference/atoms[atom] named `globals` that is shared with all other Trigger expressions, so that’s a great place to put things for them to find.
 The atom starts out holding an empty http://clojure.org/reference/data_structures#Maps[map], which allows you to add key/value pairs to organize the information you want to share across expressions.
 
-IMPORTANT: And, starting with BLT version 8, triggers expressions xref:Expressions_v8.adoc[now live in their own namespace], which is no longer shared with shows, nor with BLT’s expression-compilation machinery, so they can now safely define other atoms and values to share, beyond the `globals` atom that has always been provided.
-The `globals` atom will continue to exist, for backwards compatibility, but new code does not need to confine itself to using that, and can be written in a more natural Clojure style with as many ``var``s as are useful for clarity.
+Triggers expressions live in their own namespace, `beat-link-trigger.expressions.triggers`, so they can also define other atoms and values to share, beyond the `globals` atom.
 
 [[global-setup-expression]]
 == Global Setup Expression
@@ -35,8 +34,8 @@ We could combine this with another expression that opens the xref:Players.adoc[P
 
 Having this in your Global Setup Expression will automatically open the Player Status window whenever Beat Link Trigger launches.
 
-If you ever start up BLT in offline mode with this Global Setup Expression in place, however, you will be presented with an error dialog, complaining “Must be Online to show Player Status window.”
-To avoid being inconvenienced by that, we can make the expression smarter, so it only tries to open Player Status when already Online:
+If you ever start up BLT in offline mode with this Global Setup Expression in place, however, it fails with “Must be Online to show Player Status window,” and the problem count in the Triggers status bar goes up.
+To avoid that, we can make the expression smarter, so it only tries to open Player Status when already Online:
 
 [source,clojure,subs=attributes+,opts=novalidate]
 ----
@@ -51,7 +50,7 @@ In this case we ask the Beat Link `VirtualCdj` object if it is running, which is
 
 But there is an even better way to do this.
 Version 0.5.4 added the <<came-online-expression>> which runs once Beat Link Trigger has successfully connected to a DJ Link network.
-Using that expression to show the Player Status window means it will always be safe to try, and--even better--the window will be reopened every time you go back online, not just when initially starting the program. And version 8 made this even easier, thanks to the new xref:Settings.adoc#player-status[Settings window].
+Using that expression to show the Player Status window means it will always be safe to try, and--even better--the window will be reopened every time you go back online, not just when initially starting the program. The xref:Settings.adoc#player-status[Settings window] makes it easier still.
 
 Here is an even more sophisticated example that creates a https://docs.oracle.com/javase/8/docs/api/java/net/DatagramSocket.html[`DatagramSocket`] for sending a remote trigger command to the ChamSys MagicQ lighting control software using its https://docs.chamsys.co.uk/magicq/manual/remote_control_network.html#crep[remote ethernet protocol]:
 
@@ -84,9 +83,8 @@ In this case we are modifying the map in `globals` by using http://clojure.githu
 
 NOTE: This code uses an older version of the protocol, with no `CREP` header, for simplicity.
 As discussed in the https://docs.chamsys.co.uk/magicq/manual/remote_control_network.html#crep[MagicQ manual] you will need to configure MagicQ so the ChamSys Remote protocol uses no Rx headers for this to work.
-If you want help figuring out how to send packets in the newer, more rigorous format with headers, reach out in the https://deep-symmetry.zulipchat.com/#narrow/channel/275322-beat-link-trigger[Zulip channel].
 
-The xref:Expressions_ShowTrack.adoc#track-beat-expression[Beat Expression] below shows how these globals are actually used.
+The xref:Expressions_Trigger.adoc#beat-expression[Beat Expression] example shows how these globals are used.
 
 [[came-online-expression]]
 == Came Online Expression
@@ -98,7 +96,7 @@ It runs by itself when you choose menu:Network[Online?] to successfully transiti
 You have access to the expression globals if you need to use anything in them.
 
 This is the perfect place to take actions that can only succeed when Beat Link Trigger is online.
-This used to include actions such as opening the xref:Players.adoc[Player Status window], however the xref:Settings.adoc#player-status,Settings window] can now take care of this for you.
+This used to include actions such as opening the xref:Players.adoc[Player Status window], however the xref:Settings.adoc#player-status[Settings window] can now take care of this for you.
 The old code-based approach described <<global-setup-expression,above>> is always safe to use in this expression, unlike in the Global Setup expression:
 
 [source,clojure]
@@ -133,8 +131,7 @@ If you are in a situation like that, you can now use the xref:Settings.adoc#cara
 
 <2> Tries to connect to the Carabiner daemon.
 
-<3> xref:Link.adoc#passive-sync[Allows] the DJ Link network to become Tempo Master for Ableton Link. Other choices are `:off`, xref:Link.adoc#syncing-triggers[`:triggers`], and
-xref:Link.adoc#full-sync[`:full`].
+<3> xref:Link.adoc#passive-sync[Allows] the DJ Link network to become Tempo Master for Ableton Link. The other choices are `:off` and xref:Link.adoc#syncing-triggers[`:triggers`].
 
 <4> Causes Ableton Link to actually follow the DJ Link Tempo Master.
 

@@ -918,3 +918,40 @@
   []
   (println "Switching to the default initial namespace.")
   (in-ns 'beat-link-trigger.core))
+
+(def app-icon-images
+  "The app icon at several sizes, for window title bars, the taskbar
+  and the Dock. Loaded once. Returns an empty list if the images
+  cannot be read, so callers never fail over an icon."
+  (memoize
+   (fn []
+     (try
+       (doall (for [size [16 32 64 128 256 512]]
+                (javax.imageio.ImageIO/read (clojure.java.io/resource (str "images/AppIcon-" size ".png")))))
+       (catch Throwable t
+         (timbre/warn t "Unable to load app icon images")
+         [])))))
+
+(defn install-app-icon!
+  "Sets the Dock or taskbar icon when the platform supports it. Native
+  app bundles already have their icon, this matters when running from
+  the jar or from source. Never throws."
+  []
+  (try
+    (when-let [image (last (app-icon-images))]
+      (when (java.awt.Taskbar/isTaskbarSupported)
+        (let [taskbar (java.awt.Taskbar/getTaskbar)]
+          (when (.isSupported taskbar java.awt.Taskbar$Feature/ICON_IMAGE)
+            (.setIconImage taskbar image)))))
+    (catch Throwable t
+      (timbre/warn t "Unable to set the app icon"))))
+
+(defn set-window-icon!
+  "Gives a window the app icon in its title bar and task switcher.
+  Never throws."
+  [^java.awt.Window window]
+  (try
+    (when-let [images (seq (app-icon-images))]
+      (.setIconImages window ^java.util.List (vec images)))
+    (catch Throwable t
+      (timbre/warn t "Unable to set window icon"))))

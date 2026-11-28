@@ -64,7 +64,7 @@ It offers three choices:
 Light:: Backgrounds that are close to white, with darker text, like the pages of a book or this user guide.
 
 Dark:: Backgrounds that are close to black, with lighter text.
-When you first start using version 8 of BLT this mode is chosen, because it is similar to the interface offered by earlier versions, and most show production software uses interfaces like this.
+This is the default, because it is easier on the eyes in a dark venue.
 
 System:: Will choose Light or Dark based on the overall setting of your operating system.
 This includes automatically switching between light and dark depending on the time of day, if your OS offers this feature.
@@ -79,8 +79,9 @@ image::PlayerStatus3band.png[Player Status window showing three-band waveforms,6
 
 You can also use the older monochrome blue waveforms (this was previously possible using a xref:Expressions_TriggerGlobal.adoc#global-setup-expression[Global Setup Expression], but it is now exposed in the Settings window).
 
+All styles are drawn with smooth, anti-aliased shapes in the style of the CDJ-3000, so they stay sharp when windows are resized or zoomed.
+
 If your preferred waveform style is not available for a track because rekordbox did not export it, then the best available waveform will be displayed instead.
-When tracks are imported into shows, the waveform style that is in effect at that time will determine how the track looks in the show.
 
 == Actions Going Online
 

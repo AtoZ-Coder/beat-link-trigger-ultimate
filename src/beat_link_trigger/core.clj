@@ -63,7 +63,7 @@
      ;; Sadly, this no longer works in current macOS versions, so we
      ;; need to continue to rely on the bundle descriptor, and lack
      ;; a valid name when running in development or as a loose jar.
-     (System/setProperty "apple.awt.application.name" "Beat Link Trigger")
+     (System/setProperty "apple.awt.application.name" "Beat Link Trigger Ultimate")
 
      ;; Allow dark title bars. This is supposed to be back-ported to Java 11.0.8,
      ;; but it is not yet working either.
@@ -72,6 +72,7 @@
      ;; Switch to the Swing Event Dispatch Thread to configure the user interface.
      (seesaw/invoke-now
        (seesaw/native!) ; Adopt as native a look-and-feel as possible.
+       (util/install-app-icon!)  ; Dock or taskbar icon when running from the jar or source.
        (System/setProperty "apple.laf.useScreenMenuBar" "false") ; Except put menus in frames.
        (ui-scale/apply-saved-zoom)  ; Restore the interface zoom before the look and feel is installed.
        (prefs/set-ui-theme)

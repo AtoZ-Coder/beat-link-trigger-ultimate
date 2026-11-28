@@ -69,36 +69,26 @@ Players which enable the trigger are better than ones that don’t; within that 
 
 TIP: The Tracked Update expression is the ideal place to adjust the track description displayed in the Player Status section of the trigger by storing values in the `:track-description` and/or `:metadata-summary` keys of the trigger locals, although you almost never need to do that now that we can get track metadata from the players.
 
-As a simple standalone example, Netsky wanted to send a MIDI note to his lighting software whenever a different deck became tempo master, to switch to a different look for each new track in his mix.
-We accomplished that by setting up a trigger to watch the Master Player, with the following Tracked Update Expression:
+As a simple standalone example, say you want to tell your lighting software whenever a different deck becomes tempo master, to switch to a different look for each new track in the mix.
+Set up a trigger to watch the Master Player, with the following Tracked Update Expression:
 
 [source,clojure,opts=novalidate]
 ----
 (let [[old new] (swap-vals! locals assoc :master device-number)]  ;; <1>
   (when (not= (:master old) (:master new))  ; The master has changed.
-    (when trigger-output  ; The trigger has a valid MIDI output chosen.
-      (case trigger-message  ;; <2>
-        "Note" (do (midi/midi-note-on trigger-output trigger-note 127
-                                      (dec trigger-channel))
-                   (midi/midi-note-off trigger-output trigger-note
-                                      (dec trigger-channel))
-        "CC"   (do (midi/midi-control trigger-output trigger-note 127
-                                      (dec trigger-channel))
-                   (midi/midi-control trigger-output trigger-note 0
-                                      (dec trigger-channel)))
-        nil))))  ;; <3>
+    (beat-link-trigger.osc-out/send! trigger-osc-target  ;; <2>
+                                     trigger-osc-address
+                                     (int device-number))))
 ----
 
-<1> This code grabs the device number (if any) we last saw as tempo master, and the current one, and saves the current one for next time.
-That allows us to tell when a new deck becomes master, and thus when to run the rest of the expression.
+<1> This grabs the device number (if any) we last saw as tempo master, and the current one, and saves the current one for next time.
+That tells us when a new deck becomes master, and so when to run the rest of the expression.
 
-<2> This part is fancier than it needs to be, in order to allow the user to configure whether to send a Note or CC message, as well as the note/controller number and MIDI channel to send it on, using the normal Trigger window user interface elements.
-Depending on the settings, it sends the corresponding Note On message with a velocity of 127, followed immediately by a Note Off message, or it sends A CC with value 127 followed by another with value 0.
+<2> This sends the new master's player number to the OSC target and address typed into the trigger row.
+`osc-out/send!` never throws: if the target or address is invalid it logs a warning and returns `false`.
 
-<3> If the user picked something other than menu:Note[] or menu:CC[] in the menu:Message[] menu, this default case prevents the `case` statement from throwing an exception; it tells it to just not do anything.
-
-Although it might seem strange, you want to leave this trigger's menu:Enabled[] setting at menu:Never[], because you don't want it sending MIDI when a track starts or stops playing.
-That way, the only messages that get sent are the ones from the above expression, and so whenever a new deck becomes tempo master, the chosen message will be sent.
+Leave this trigger's menu:Enabled[] setting at menu:Never[], so the trigger itself sends nothing when a track starts or stops playing.
+The only messages sent are the ones from the expression above.
 
 Continuing our more complex multi-expression Resolume example, we can also use a Tracked Update Expression to update the playback speed within Arena to stay synced with the current tempo of the CDJ.
 We want to send messages to Resolume only when the trigger is active--which means it is enabled and the player it is watching is currently playing--so we wrap our expression in a `when` clause like this:
@@ -175,9 +165,9 @@ With this expression in place, when the trigger is active, and you fiddle with t
 [[activation-expression]]
 == Activation Expression
 
-This is called when the trigger trips (in other words, when it would send a MIDI message reporting that its watched player has started to play).
-You can send additional MIDI messages here, or use the Clojure and Java networking infrastructure to send a different kind of message entirely.
-If this is all you want the trigger to do, you can set its menu:Message[] menu to menu:Custom[], to suppress the default MIDI messages that it would otherwise send.
+This is called when the trigger trips (in other words, when it sends its OSC `1` reporting that its watched player has started to play).
+You can send more OSC messages here, or use the Clojure and Java networking infrastructure to send a different kind of message entirely.
+If this is all you want the trigger to do, set its menu:Message[] menu to menu:Custom[], to suppress the default OSC message.
 
 Continuing our Resolume example, here is an Activation expression that would use OSC to trigger the clip that our Tracked Update expression was adjusting the pitch for:
 
@@ -186,22 +176,19 @@ Continuing our Resolume example, here is an Activation expression that would use
 (osc/osc-send (:resolume @locals) "/layer3/clip3/connect/" (int 1))
 ----
 
-You can also use the Activation expression to send MIDI messages that differ from the ones available through the graphical interface. Beat Link Trigger embeds Project Overtone’s https://github.com/rosejn/midi-clj[midi-clj] library and aliases it to `midi` within the namespaces used to compile expressions, to make it easy to send MIDI messages.
-The trigger’s chosen MIDI output is available as `trigger-output` (but may be `nil` if the device is currently not available). So as an example of how you could send a Note On message with velocity 42 on the note and channel chosen in the trigger window:
+You can also send to the target and address typed into the trigger row, with different values.
+For example, to send the track title along with the `1`:
 
 [source,clojure,opts=novalidate]
 ----
-(when trigger-output
-  (midi/midi-note-on trigger-output trigger-note 42 (dec trigger-channel)))
+(beat-link-trigger.osc-out/send! trigger-osc-target trigger-osc-address
+                                 (int 1) (str track-title))
 ----
-
-Note that the user-oriented channel number displayed in the Trigger’s Channel menu is actually one larger than the value you actually need to send in the MIDI protocol (Channel 1 is represented in protocol by the number 0, and Channel 16 by the number 15, so that the channel can fit into four bits).
-So you need to decrement the value of `trigger-channel` before passing it to the midi library, as shown above.
 
 == Deactivation Expression
 
 This is called when the player that the trigger is watching stops playing, or when the trigger becomes disabled if it had been active.
-(This is when a Note Off message, or Control Change with value zero, is sent.)
+(This is when the OSC `0` is sent.)
 You can send your own custom messages here, much like the <<activation-expression>>.
 
 [[beat-expression]]
@@ -228,26 +215,16 @@ So we use Clojure’s http://clojuredocs.org/clojure.core/future[`future`] to se
 
 <4> When we wake up, halfway through the beat, we send the other UDP message that tells MagicQ the remote trigger is off again. So, by cycling those messages once per beat, the lighting console can be driven at the same BPM as the master CDJ.
 
-Alternately, if you want to send a MIDI message whenever the master player plays a downbeat (the first beat of a bar), you could use this Beat Expression:
+Alternately, to send an OSC message whenever the master player plays a downbeat (the first beat of a bar), use this Beat Expression:
 
 [source,clojure,opts=novalidate]
 ----
-(when (and trigger-output (= 1 beat-within-bar))  ;; <1>
-  (case trigger-message
-    "Note" (do (midi/midi-note-on trigger-output trigger-note 127
-                                  (dec trigger-channel))
-               (midi/midi-note-off trigger-output trigger-note
-                                   (dec trigger-channel)))
-    "CC"   (do (midi/midi-control trigger-output trigger-note 127
-                                  (dec trigger-channel))
-               (midi/midi-control trigger-output trigger-note 0
-                                  (dec trigger-channel)))
-    nil))
+(when (= 1 beat-within-bar)  ;; <1>
+  (beat-link-trigger.osc-out/send! trigger-osc-target trigger-osc-address
+                                   (int 1)))
 ----
 
-<1> This checks the trigger has a valid MIDI output, and that the beat we just received was a downbeat.
+<1> This checks that the beat we just received was a downbeat.
 
-This a bit more code than you might expect, but it allows the user to configure whether to send a Note or CC message, as well as the note/controller number and MIDI channel to send it on, using the normal Trigger window user interface elements.
-Depending on the settings, it sends the corresponding Note On message with a velocity of 127, followed immediately by a Note Off message, or it sends A CC with value 127 followed by another with value 0.
-
-Although it might seem strange, you want to leave this trigger's menu:Enabled[] setting at menu:Never[], because you don't want it sending MIDI when a track starts or stops playing. That way, the only messages that get sent are the ones from the above expression, which is whenever the master player plays the first beat of a measure.
+Leave this trigger's menu:Enabled[] setting at menu:Never[], so it sends nothing when a track starts or stops playing.
+The only messages sent are the ones from the expression above, once per bar from the master player.

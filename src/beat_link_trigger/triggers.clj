@@ -700,11 +700,11 @@
 
 (defn- simulate-enabled?
   "Checks whether the specified event type can be simulated for the
-  given trigger (its message is Note or CC, or there is a non-empty
+  given trigger (its message is OSC, or there is a non-empty
   expression body)."
   [trigger event]
   (let [message (get-in @(seesaw/user-data trigger) [:value :message])]
-    (or (#{"Note" "CC"} message) (not (missing-expression? trigger event)))))
+    (or (= "OSC" message) (not (missing-expression? trigger event)))))
 
 (defn- create-trigger-row
   "Create a row for watching a player in the trigger window.
@@ -1598,8 +1598,9 @@
   "Create and show the trigger window."
   []
   (try
-    (let [root           (seesaw/frame :title "Beat Link Triggers" :on-close :nothing
+    (let [root           (seesaw/frame :title "Beat Link Trigger Ultimate" :on-close :nothing
                                        :menubar (build-trigger-menubar))
+          _              (util/set-window-icon! root)
           triggers       (seesaw/vertical-panel :id :triggers)
           scroller       (seesaw/scrollable triggers)
           panel          (seesaw/border-panel :north (build-status-bar) :center scroller
