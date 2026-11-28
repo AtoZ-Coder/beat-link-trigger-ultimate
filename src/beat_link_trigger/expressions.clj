@@ -342,28 +342,15 @@
 
 (defn expressions-namespace
   "Returns the symbol representing the namespace in which expressions
-  should be compiled and run for the specified show, or for the
-  Triggers window if `show` is absent or `nil`. Also makes sure the
-  namespace has been loaded, or created in the case of a show-specific
-  namespace."
+  are compiled and run, making sure it has been loaded. The optional
+  argument is ignored; it used to select a show namespace."
   ([]
    (expressions-namespace nil))
-  ([show]
-   (if show
-     (let [ns-base "beat-link-trigger.expressions."
-           expr-ns (symbol (str ns-base (:namespace show)))]
-       (when-not (find-ns expr-ns)
-         (let [src (-> (io/resource "beat_link_trigger/expressions/show.clj")
-                       slurp
-                       (str/replace-first (str ns-base "show") (name expr-ns)))]
-           (load-string src)  ; Load it.
-           ;; Allow expressions in the show namespace to find the show as `show`.
-           (alter-var-root (ns-resolve (find-ns expr-ns) 'show) (constantly show))))
-       expr-ns)
-     (let [expr-ns 'beat-link-trigger.expressions.triggers]
-       (when-not (find-ns expr-ns)
-         (require expr-ns))  ; Make sure it's loaded
-       expr-ns))))
+  ([_]
+   (let [expr-ns 'beat-link-trigger.expressions.triggers]
+     (when-not (find-ns expr-ns)
+       (require expr-ns))  ; Make sure it's loaded
+     expr-ns)))
 
 (defn build-user-expression
   "Takes a string that a user has entered as a custom expression, adds
@@ -390,30 +377,17 @@
   If `:no-locals?` is `true`, this is a function (like a global setup
   function) which should have no `locals` binding available.
 
-  If `:raw-for-show` is not `nil`, though this is an expression being
-  compiled for the Triggers window (and so `:show` must be `nil`), it
-  is for a raw trigger that belongs to the specified show, and the
-  expression should be given access to that show's namespace by
-  aliasing `show-shared` during compilation.
-
-  If `:show` is `nil`, the expression is being built for the Triggers
-  window, otherwise it is built for the specified show."
-
-  ;;was [expr available-bindings nil-status? title no-locals? show]
-  [expr available-bindings {:keys [description fn-sym nil-status? no-locals? raw-for-show show]
+  `:show` is ignored; it used to select a show namespace."
+  [expr available-bindings {:keys [description fn-sym nil-status? no-locals? show]
                             :or   {description "Unknown Expression"
                                    fn-sym      'unknown-expression
                                    nil-status? false
                                    no-locals?  false}}]
   (binding [*ns* (the-ns (expressions-namespace show))]
-    (when raw-for-show (alias 'show-shared (expressions-namespace raw-for-show)))
-    (try
-      (let [reader (rt/indexing-push-back-reader expr 1 description)
-            eof    (Object.)
-            forms  (take-while #(not= % eof) (repeatedly #(r/read reader false eof)))]
-        (eval `(wrap-user-expression (do ~@forms) ~fn-sym ~available-bindings ~nil-status? ~no-locals?)))
-      (finally
-        (when raw-for-show (ns-unalias *ns* 'show-shared))))))
+    (let [reader (rt/indexing-push-back-reader expr 1 description)
+          eof    (Object.)
+          forms  (take-while #(not= % eof) (repeatedly #(r/read reader false eof)))]
+      (eval `(wrap-user-expression (do ~@forms) ~fn-sym ~available-bindings ~nil-status? ~no-locals?)))))
 
 (defn define-shared-functions
   "Takes a string that a user has entered as shared functions for

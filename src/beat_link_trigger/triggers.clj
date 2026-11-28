@@ -17,8 +17,7 @@
             [beat-link-trigger.settings :as settings]
             [beat-link-trigger.settings-loader :as settings-loader]
             [beat-link-trigger.simulator :as sim]
-            [beat-link-trigger.show :as show]
-            [beat-link-trigger.show-util :as show-util]
+            [beat-link-trigger.sim-data :as sim-data]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.problems :as problems]
             [beat-link-trigger.util :as util]
@@ -821,9 +820,8 @@
   ([trigger m]
    (load-trigger-from-map trigger m (seesaw/select trigger [:#gear])))
   ([trigger m gear]
-   (let [show (when-let [file (:show-file @(seesaw/user-data trigger))] (get (show-util/get-open-shows) file))]
-     (reset! (seesaw/user-data trigger) (merge (initial-trigger-user-data)
-                                               (when show {:show-file (:file show)})))
+   (do
+     (reset! (seesaw/user-data trigger) (initial-trigger-user-data))
      (when-let [exprs (:expressions m)]
        (swap! (seesaw/user-data trigger) assoc :expressions exprs)
        (doseq [[kind expr] (editors/sort-setup-to-front exprs)]
@@ -832,9 +830,8 @@
              (swap! (seesaw/user-data trigger) assoc-in [:expression-fns kind]
                     (expressions/build-user-expression
                      expr (:bindings editor-info)
-                     (merge {:description  (editors/triggers-editor-title kind trigger false)
-                             :fn-sym       (editors/triggers-editor-symbol kind trigger false)
-                             :raw-for-show show}
+                     (merge {:description (editors/triggers-editor-title kind trigger false)
+                             :fn-sym      (editors/triggers-editor-symbol kind trigger false)}
                             (select-keys editor-info [:nil-status? :no-locals?]))))
              (catch Exception e
                (swap! (seesaw/user-data trigger) assoc :expression-load-error true)
@@ -964,15 +961,6 @@
                                                             (util/inspect-failed t))))
                                        :name "Inspect Expression Locals"
                                        :tip "Examine any values set as Trigger locals by its Expressions.")
-         report-actions (fn []
-                          [(seesaw/action
-                            :handler (fn [_]
-                                       (when (help/help-server)
-                                         (clojure.java.browse/browse-url
-                                          (show-util/expression-report-link
-                                           (:show-file @(seesaw/user-data panel))
-                                           ((requiring-resolve 'beat-link-trigger.editors/triggers-report-tag) panel)))))
-                            :name "View Expressions in Report")])
          editor-actions (fn []
                           (for [[kind spec] editors/trigger-editors]
                             (let [update-fn (fn []
@@ -989,24 +977,24 @@
                           [(seesaw/action :name "Activation"
                                           :enabled? (simulate-enabled? panel :activation)
                                           :handler (fn [_] (binding [util/*simulating* (util/data-for-simulation)]
-                                                             (report-activation panel (show-util/random-cdj-status)
+                                                             (report-activation panel (sim-data/random-cdj-status)
                                                                                 @(seesaw/user-data panel) false))))
                            (seesaw/action :name "Beat"
                                           :enabled? (not (missing-expression? panel :beat))
                                           :handler (fn [_] (binding [util/*simulating* (util/data-for-simulation)]
                                                              (run-trigger-function panel :beat
-                                                                                   (show-util/random-beat) true))))
+                                                                                   (sim-data/random-beat) true))))
                            (seesaw/action :name "Tracked Update"
                                           :enabled? (not (missing-expression? panel :tracked))
                                           :handler (fn [_] (binding [util/*simulating* (util/data-for-simulation)]
                                                              (run-trigger-function
-                                                              panel :tracked (show-util/random-cdj-status) true))))
+                                                              panel :tracked (sim-data/random-cdj-status) true))))
                            (seesaw/action :name "Deactivation"
                                           :enabled? (simulate-enabled? panel :deactivation)
                                           :handler (fn [_] (binding [util/*simulating* (util/data-for-simulation)]
-                                                             (report-deactivation panel (show-util/random-cdj-status)
+                                                             (report-deactivation panel (sim-data/random-cdj-status)
                                                                                   @(seesaw/user-data panel) false))))])
-         popup-fn       (fn [_] (concat (report-actions) (editor-actions)
+         popup-fn       (fn [_] (concat (editor-actions)
                                         [(seesaw/separator) (seesaw/menu :text "Simulate" :items (sim-actions))
                                          inspect-action (seesaw/separator) import-action export-action]
                                         (when (or (:show-file @(seesaw/user-data panel))
@@ -1105,39 +1093,6 @@
                              (adjust-triggers))
                   :name "New Trigger"
                   :key "menu T")))
-
-(defn create-trigger-for-show
-  "Creates a new trigger that belongs to the show that was opened from
-  the specified file. If `m` is supplied, it is a map containing the
-  contents with which the trigger should be recreated. If the show's
-  user data reports that it has a custom hue, the trigger is marked to
-  use that hue as well."
-  ([show]
-   (create-trigger-for-show show {}))
-  ([show m]
-   (let [triggers        (get-triggers)
-         triggers-before (take-while #(not= (:file show) (:show-file @(seesaw/user-data %))) triggers)
-         show-triggers   (get-triggers show)
-         trigger-index   (+ (count triggers-before) (count show-triggers) 1)
-         new-trigger     (create-trigger-row m trigger-index show)
-         triggers-after  (drop (dec trigger-index) triggers)]
-     (when-let [show-hue (:show-hue (show/user-data show))]
-       (swap! (seesaw/user-data new-trigger) assoc :show-hue show-hue))
-     (seesaw/config! (seesaw/select @trigger-frame [:#triggers])
-                     :items (concat triggers-before show-triggers [new-trigger] triggers-after))
-     (adjust-triggers))))
-
-(defn recolor-show-triggers
-  "Called when a Global Setup expression has been run for a show. If the
-  show hue has changed, we need to re-color all its triggers."
-  [show dark?]
-  (let [show-hue (:show-hue (show/user-data show))
-        changed? (atom false)]
-    (doseq [trigger (get-triggers show)]
-      (when (not= (:show-hue (seesaw/user-data trigger)) show-hue)
-        (swap! (seesaw/user-data trigger) assoc :show-hue show-hue)
-        (reset! changed? true)))
-    (when @changed? (adjust-triggers dark?))))
 
 (defonce ^{:private true
            :doc "The menu action which opens the Carabiner configuration window."}
@@ -1331,8 +1286,7 @@
 
            ;; Keep our original selection chosen, even if it is now missing.
            (seesaw/selection! output-menu old-selection))
-         (show-midi-status trigger))
-       (show/midi-environment-changed new-outputs output-set))
+         (show-midi-status trigger)))
      (catch Exception e
        (timbre/error e "Problem responding to change in MIDI environment.")))))
 
@@ -1711,15 +1665,6 @@
        (finally
          (reset! updating-online-menu? false))))))
 
-(defn expression-report-link
-  "Returns the URL that can be used to open the triggers expression report."
-  ([]
-   (expression-report-link nil))
-  ([anchor]
-   (let [port           (help/help-server)
-         anchor-segment (when anchor (str "#" anchor))]
-     (str "http://127.0.0.1:" port "/show/reports/expressions" anchor-segment))))
-
 (defn- online-menu-name
   "Expands the content of the Online? menu option to show the current
   player number if we are online."
@@ -1727,11 +1672,6 @@
   (str "Online?"
        (when (util/online?)
          (str "  [We are Player " (.getDeviceNumber virtual-cdj) "]"))))
-
-(defonce ^{:doc "Controls whether buttons in the expressions report are allowed to
-  affect the Triggers window."}
-  report-actions-enabled?
-  (atom false))
 
 (defn- build-trigger-menubar
   "Creates the menu bar for the trigger window."
@@ -1745,22 +1685,6 @@
                                                              (util/inspect-failed t))))
                                         :name "Inspect Expression Globals"
                                         :tip "Examine any values set as globals by any Trigger Expressions.")
-        new-show-action  (seesaw/action :handler (fn [_] (show/new @trigger-frame))
-                                        :name "New Show"
-                                        :tip "Create an interface for conveniently assigning cues to tracks."
-                                        :key "menu N")
-        open-show-action (seesaw/action :handler (fn [_] (show/open @trigger-frame))
-                                        :name "Open Show"
-                                        :tip "Opens an already-created show interface."
-                                        :key "menu O")
-        ex-report-action (seesaw/action :handler (fn [_]
-                                                   (when (help/help-server)
-                                                     (clojure.java.browse/browse-url (expression-report-link))))
-                                        :name "Expression Report"
-                                        :tip "Open a web page describing all expressions in the show.")
-        actions-item     (seesaw/checkbox-menu-item :text "Enable Report Actions"
-                                                    :tip (str "Allow buttons in reports to affect the triggers: "
-                                                              "use only on secure networks."))
         using-playlists? (:tracks-using-playlists? @trigger-prefs)
         online-item      (seesaw/checkbox-menu-item :text (online-menu-name) :id :online :selected? (util/online?))
         real-item        (seesaw/checkbox-menu-item :text "Use Real Player Number?" :id :send-status
@@ -1775,9 +1699,6 @@
                    (fn [_]
                      (when-let [s (seesaw/selection bg)]
                        (swap! trigger-prefs assoc :tracks-using-playlists? (= (seesaw/id-of s) :track-position)))))
-    (seesaw/listen actions-item :item-state-changed
-                   (fn [^java.awt.event.ItemEvent e]
-                     (reset! report-actions-enabled? (= (.getStateChange e) java.awt.event.ItemEvent/SELECTED))))
     (seesaw/listen online-item :item-state-changed
                    (fn [^java.awt.event.ItemEvent e]
                      (when-not @updating-online-menu?
@@ -1795,8 +1716,6 @@
                          (.setSendingStatus virtual-cdj false)))))
     (seesaw/menubar :items [(seesaw/menu :text "File"
                                          :items (concat [@save-action @save-as-action @load-action
-                                                         (seesaw/separator) new-show-action open-show-action
-                                                         (seesaw/separator) ex-report-action actions-item
                                                          (seesaw/separator) @playlist-writer-action
                                                          (seesaw/separator) @archive-metadata-action]
                                                         (menus/extra-file-actions quit settings)))
@@ -1925,8 +1844,7 @@
                      :window-closing
                      (fn [_]
                        (save-triggers-to-preferences)
-                       (if (and (show/close-all-shows false)
-                                (delete-all-triggers false))
+                       (if (delete-all-triggers false)
                          (do
                            (prefs/unregister-ui-change-callback theme-callback)
                            (writer/close-window)
@@ -2019,7 +1937,6 @@
          (settings/run-online-actions @trigger-frame expression-globals)
          (catch Throwable t
            (problems/record! "Problem running the Came Online actions from Settings" t))))
-      (show/run-show-online-expressions)
       (reset! connection/state :online))
     (util/online?)))
 
@@ -2073,7 +1990,6 @@
   ([was-online?]
    (.removeLifecycleListener virtual-cdj vcdj-lifecycle-listener)  ; No longer care when it stops.
    (when was-online?  ; Don't do all this if we got here from a failed attempt to go online.
-     (show/run-show-offline-expressions)
      (run-global-function :offline)
      (doseq [stop! [#(.stop (WaveformFinder/getInstance))
                     #(.stop (BeatGridFinder/getInstance))

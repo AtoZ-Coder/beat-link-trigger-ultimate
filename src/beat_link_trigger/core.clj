@@ -5,8 +5,6 @@
             [beat-link-trigger.menus :as menus]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.settings :as settings]
-            [beat-link-trigger.show :as show]
-            [beat-link-trigger.show-util :as su :refer [in-show-ns]]
             [beat-link-trigger.triggers :as triggers]
             [beat-link-trigger.util :as util :refer [in-core-ns in-triggers-ns]]
             [clojure.java.io :as io]
@@ -33,19 +31,11 @@
   (atom nil))
 
 (defn finish-startup
-  "Called when we have successfully gone online, or the user has said
-  they want to proceed offline. If present, the `show` and `suppress`
-  keys come from our command-line arguments, telling us which shows
-  should be opened."
-  [{:keys [show suppress]}]
+  "Called at startup to set up the Triggers window."
+  [_options]
   (seesaw/invoke-now
    (.setContextClassLoader (Thread/currentThread) @dynamic-class-loader)  ; This is getting reset somewhere.
-   (when (triggers/start)             ; Set up the Triggers window, and check if it was created for the first time.
-     ;; This is inital startup, so see if we are supposed to open any shows, including those the user had open
-     ;; during their previous session.
-     (when-not suppress
-       (show/reopen-previous-shows))
-     (show/reopen-specified-shows show))))
+   (triggers/start)))
 
 (defn start
   "Set up logging, set up our user interface look-and-feel, then make

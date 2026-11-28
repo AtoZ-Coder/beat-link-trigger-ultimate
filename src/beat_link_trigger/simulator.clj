@@ -1,7 +1,6 @@
 (ns beat-link-trigger.simulator
   "Provides shallow playback simulation when BLT is offline."
   (:require [beat-link-trigger.util :as util]
-            [beat-link-trigger.show-util :as su :refer [latest-show]]
             [clojure.set :as set]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
@@ -146,8 +145,6 @@
             (when (and playing (pos? target-beat) (not= (:sent-beat simulator) target-beat)
                        (< (- time (.getTimeWithinTrack grid target-beat)) 10))
               ;; It is time to send a simulated beat packet for this player.
-              ;; Based on beat-link-trigger.show/add-position-listener and
-              ;; beat-link-trigger.show-phrases/add-position-listener.
               (binding [util/*simulating* (assoc track :time time :beat target-beat)]
                 (let [beat (build-beat simulator)
                       tpu  (TrackPositionUpdate. (System/nanoTime) time target-beat true playing
@@ -158,28 +155,9 @@
                   (try
                     (.newBeat listener beat)
                     (catch Throwable t
-                      (timbre/error t "Problem delivering simulated beat to Triggers."))))
-                  (doseq [show (vals (su/get-open-shows))]
-                    (when-let [show-track (get-in show [:tracks (:signature track)])]
-                      ((requiring-resolve 'beat-link-trigger.show/update-track-beat) show show-track beat tpu)
-                      (when (su/enabled? show show-track)
-                        (try
-                          ((requiring-resolve 'beat-link-trigger.show/run-track-function) show-track :beat
-                           [beat tpu] false)
-                          (catch Throwable t
-                            (timbre/error t "Problem simulating track beat."))))))
-                  (try
-                    ((requiring-resolve 'beat-link-trigger.show-phrases/update-player-beat) beat tpu)
-                    (catch Throwable t
-                      (timbre/error t "Problem updating status for simulated phrase beat.")))
-                  (try
-                    ((requiring-resolve 'beat-link-trigger.show-phrases/run-beat-functions) beat tpu)
-                    (catch Throwable t
-                      (timbre/error t "Problem reporting simulated phrase beat.")))))))
+                      (timbre/error t "Problem delivering simulated beat to Triggers."))))))))
           (when (or (>= elapsed 50) (:closing simulator))
             ;; It's time to send another simulated status packet for this player.
-            ;; Based on beat-link-trigger.show/update-listener and
-            ;; beat.link.trigger.show-phrases/update-listener.
             (binding [util/*simulating* (assoc track :time time)]
               (let [status (build-cdj-status simulator)
                     tpu    (TrackPositionUpdate. (System/nanoTime) time (.findBeatAtTime grid time)
@@ -192,38 +170,11 @@
                   (try
                     (.received listener status)
                     (catch Throwable t
-                      (timbre/error t "Problem delivering simulated status to Triggers."))))
-                (doseq [show (vals (su/get-open-shows))]
-                  (when-let [show-track (get-in show [:tracks (:signature track)])]
-                    (try
-                      ((requiring-resolve 'beat-link-trigger.show/run-custom-enabled) show show-track status)
-                      ((requiring-resolve 'beat-link-trigger.show/update-show-status) show (:signature track)
-                       show-track status)
-                      (catch Throwable t
-                        (timbre/error t "Problem simulating status update for track.")))))
-                (try
-                  ((requiring-resolve 'beat-link-trigger.show-phrases/update-phrase-status) status)
-                    (catch Throwable t
-                      (timbre/error t "Problem simulating status update for phrases.")))))
+                      (timbre/error t "Problem delivering simulated status to Triggers."))))))
             (swap! simulators assoc-in [uuid :last-status] now))))
       (when (:closing simulator)
-        (let [player     (get-in @simulators [uuid :player])
-              sig-update (SignatureUpdate. player nil)]
-          (doseq [show (vals (su/get-open-shows))]
-            (try
-              ((requiring-resolve 'beat-link-trigger.show/update-player-item-signature) sig-update
-               show)
-              (catch Throwable t
-                (timbre/error t "Problem delivering simulated signature update to show" sig-update
-                              (:file show)))))
-          (try
-            ((requiring-resolve 'beat-link-trigger.show-phrases/clear-song-structure) player)
-            (catch Throwable t
-              (timbre/error t "Problem reporting loss of simulated phrase information."))))
         (seesaw/invoke-now
-         (when (empty? (swap! simulators dissoc uuid))
-           (doseq [show (vals (su/get-open-shows))]
-             ((requiring-resolve 'beat-link-trigger.show/simulation-state-changed) show false)))
+         (swap! simulators dissoc uuid)
          (recompute-player-models)
          ((requiring-resolve 'beat-link-trigger.triggers/rebuild-all-device-status))
          (JFrame/.dispose (:frame simulator)))))))
@@ -252,13 +203,6 @@
     (let [samples @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data)]
       (get-in samples [number :metadata :title]))))
 
-;; Used to represent a track from a show available for simulation
-(defrecord TrackChoice [file signature]
-  Object
-  (toString [_]
-    (let [show (latest-show file)]
-      (get-in show [:tracks signature :metadata :title]))))
-
 (defn- choose-simulator-player
   "Finds the first player number that has not yet been used by a
   simulator."
@@ -267,23 +211,12 @@
     (first (remove used (map inc (range 6))))))
 
 (defn track-menu-model
-  "Returns the available tracks this simulator can choose. First builds a
-  sorted list of all unique tracks in any open show, then appends
-  whichever of the two sample tracks that are not present in that
-  list (they are already sorted by name)."
+  "Returns the available tracks this simulator can choose: the sample
+  tracks embedded in the app."
   []
-  (let [all-tracks      (mapcat (fn [show] (map #(TrackChoice. (:file show) (:signature %)) (vals (:tracks show))))
-                                (vals (su/get-open-shows)))
-        samples         (map (fn [[n data]]
-                               (SampleChoice. n (:signature data)))
-                             @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data))
-        [choices _sigs] (reduce (fn [[tracks signatures] track]
-                                  (if (signatures (:signature track))
-                                    [tracks signatures]
-                                    [(conj tracks track) (conj signatures (:signature track))]))
-                                [[] #{}]
-                                (concat (sort-by str all-tracks) samples))]
-    choices))
+  (mapv (fn [[n data]]
+          (SampleChoice. n (:signature data)))
+        @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data)))
 
 (defn- handle-preview-press
   "Processes a mouse press over the waveform preview in a simulator
@@ -296,12 +229,9 @@
 
 (defn- set-simulation-data
   "Given the track menu choice, finds and records the appropriate data
-  for simulation of that track, then lets any open shows know about
-  the simulated presence of the track."
+  for simulation of that track."
   [uuid choice]
-  (let [data (util/data-for-simulation :entry (if (instance? SampleChoice choice)
-                                                (:number choice)
-                                                [(:file choice) (:signature choice)]))
+  (let [data (util/data-for-simulation :entry (:number choice))
         old  (get-in @simulators [uuid :preview])]
     (swap! simulators update uuid (fn [simulator]
                                     (-> simulator
@@ -324,14 +254,7 @@
       (swap! simulators update uuid (fn [simulator] (-> simulator
                                                         (assoc :preview component)
                                                         (dissoc :partial)))))
-    (update-tempo uuid)
-    (let [sig-update (SignatureUpdate. (get-in @simulators [uuid :player]) (:signature choice))]
-      (doseq [show (vals (su/get-open-shows))]
-        (try
-          ((requiring-resolve 'beat-link-trigger.show/update-player-item-signature) sig-update show)
-          (su/update-row-visibility show)
-          (catch Throwable t
-            (timbre/error t "Problem delivering simulated signature update to show" sig-update (:file show))))))))
+    (update-tempo uuid)))
 
 (defn recompute-track-models
   "Updates the track combo-boxes of all open windows to reflect the
@@ -488,10 +411,7 @@
     (seesaw/show! root)
     ((requiring-resolve 'beat-link-trigger.triggers/rebuild-all-device-status))
     (when (= (count created) 1)
-      ;; We just opened the first simulator window, so let any shows know that simulation has begun.
-      (doseq [show (vals (su/get-open-shows))]
-        ((requiring-resolve 'beat-link-trigger.show/simulation-state-changed) show true))
-      ;; Also start up our event-sending thread if it doesn't already exist.
+      ;; Start up our event-sending thread if it doesn't already exist.
       (swap! simulator-thread (fn [existing]
                                 (or existing
                                     (let [thread (Thread. #(simulator-loop) "Shallow Playback Simulator")]
