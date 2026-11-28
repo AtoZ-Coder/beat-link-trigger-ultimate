@@ -4,6 +4,7 @@
   (:require [beat-link-trigger.about :as about]
             [beat-link-trigger.help :as help]
             [beat-link-trigger.logs :as logs]
+            [beat-link-trigger.updater :as updater]
             [beat-link-trigger.util :as util]
             [clojure.java.browse]
             [clojure.string]
@@ -227,5 +228,8 @@
                               [(seesaw/action :handler (fn [_] (help/show-user-guide))
                                               :name "User Guide (local)")
                                ;; Web and email items were removed so the menu works on an offline show network.
-                               logs/logs-action])
+                               logs/logs-action
+                               (seesaw/separator)
+                               ;; Only goes online when picked; see beat-link-trigger.updater.
+                               updater/check-action])
                :id :help-menu))
