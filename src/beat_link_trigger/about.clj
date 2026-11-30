@@ -38,10 +38,12 @@
   which paints the animated backdrop."
   [paint-fn]
   (let [source-button (seesaw/button :text "Source" :bounds [300 300 80 30] :cursor :default)
-        version-label (seesaw/text :text (str "Version: " (util/get-version) "\n" (util/get-build-date))
+        version-label (seesaw/text :text (str "Version: " (util/get-version) "\n" (util/get-build-date)
+                                                (when-let [{:keys [commit]} (util/get-build-info)]
+                                                  (str "\nBuild: " commit)))
                                    :multi-line? true :wrap-lines? true
                                    :foreground "white" :cursor :text
-                                   :bounds [5 5 300 60])
+                                   :bounds [5 5 300 80])
         java-label (seesaw/text :text (str "Java Version:\n" (util/get-java-version))
                                 :multi-line? true :wrap-lines? true
                                 :foreground "white" :cursor :text
@@ -73,7 +75,7 @@
   `content-fn` will be called with the function that should be used to
   paint the backdrop; it should assign that as the `:paint` option of
   the container it creates."
-  [content-fn & {:keys [title] :or {title "About Beat Link Trigger"}}]
+  [content-fn & {:keys [title] :or {title "About Beat Link Trigger Ultimate"}}]
   (let [backdrop     (ImageIO/read (clojure.java.io/resource "images/Backdrop.png"))
         start        (System/currentTimeMillis)
         paint-fn     (fn [c g] (paint-backdrop c g backdrop start))

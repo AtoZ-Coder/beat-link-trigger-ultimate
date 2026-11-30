@@ -1,13 +1,24 @@
 = Debugging and Sharing
 include::partial$PagePreamble.adoc[]
 
+[#updates]
+== Checking for Updates
+
+menu:Help[Check for Updates...] is the only part of the app that uses the Internet, and only when you pick it.
+It looks for the newest Mac test build on GitHub and compares it with the build you are running (the About window shows your build commit).
+
+* If a newer build exists, it asks before downloading. The installer is downloaded completely and checked before it opens. Quit the app, then finish the install.
+* If you already have the newest build, it tells you so, with the build date. Changes made since then appear after the next Mac build.
+* Without an Internet connection it shows a short "No internet connection" message and nothing else happens.
+
+Each Mac build has its own version number (8.1.<build number>), so macOS Installer treats it as an upgrade.
+
+
 [#contact-channels]
-Beat Link Trigger offers a few mechanisms to help you understand how  your triggers are (or are not) working, and to save and restore versions of them, or share them with friends and colleagues (or on the https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[Zulip stream] or https://github.com/Deep-Symmetry/beat-link-trigger/wiki[project Wiki] to either get help from others, or share and show them off).
-image:HelpMenu.png[Help Menu,250,205,float=right]
+Beat Link Trigger Ultimate offers a few mechanisms to help you understand how your triggers are (or are not) working, and to save, restore, and share them.
 
-Help resources can be found in the menu:Help[] menu, along with an embedded copy of this User Guide, which can be used even if you are not connected to the Internet (although links to other sites will not work in that case).
-
-There’s no way for the author to know how many people are using the program, or where they are, unless they choose to contact him. Many people have (especially on the Zulip stream), but if you have  not, and would like to say hello and share how you are using Beat Link Trigger, it would be greatly appreciated! You can use menu:Help[Send User Greeting (email)] to make it easy, but it’s even better if you join Zulip.
+The menu:Help[] menu holds an embedded copy of this User Guide, which works without an Internet connection, and menu:Help[Open Logs Folder].
+Help items that needed the web or email were removed, so the menu works on an offline show network.
 
 [#logs]
 == Logs
@@ -70,20 +81,13 @@ On other operating systems, hopefully you can find a similar set of tools.
 [#reporting-issues]
 == Reporting Issues
 
-If you run into trouble, and it seems likely the problem is in Beat Link Trigger itself rather than one of your own expressions (or even if you want help with your expressions), the best place to start is by asking on the https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[Zulip
-channel].
-The entire (friendly) Beat Link Trigger community there can try to help you out, and people who run into similar problems in the future will be able to benefit by searching for the resulting discussion.
+If you run into trouble, and it seems likely the problem is in Beat Link Trigger Ultimate itself rather than one of your own expressions, open an https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/issues[issue on the project’s GitHub page].
+Include the app version, your operating system, the player models, and the relevant logs.
 
-As a last resort, you can use menu:Help[Report Issue (email)] to email Deep Symmetry asking for help.
-The message will start out populated with some information about the version of Beat Link Trigger you are running, along with the Java version and operating system, but the more details you can provide in the initial report (along with relevant logs), the
-more likely we will be able to figure out what is going on.
-
-The program may also offer to compose an issue pre-filled with details when it encounters unexpected messages sent by CDJs it is talking to.
+NOTE: This is a fork. Please report problems with it here, not to Deep Symmetry or the upstream Beat Link Trigger community, unless you can reproduce them in the original Beat Link Trigger.
 
 If the problem turns out to be trickier than can be understood from just logs, follow-up questions and experimentation may be needed.
 In such cases https://blog.fastthread.io/2016/06/06/how-to-take-thread-dumps-7-options/[thread dumps] are often a valuable next step.
-
-And if you do contact us directly, we will probably ask you to direct your question to the Zulip channel unless there is some pressing reason why you absolutely can’t.
 
 [#logging-thread-dumps]
 [TIP]
@@ -145,63 +149,7 @@ You will want to have set up this REPL connection, as well as opening the BLT lo
 If you are helping investigate an issue involving communication with the DJ Link gear (especially when new products are released), it will be necessary for you to include a packet capture of what was happening on the network when you saw the problem or tried to use the gear.
 For that, download and install https://www.wireshark.org[Wireshark], then perform a capture and include the file in your report.
 
-To make it easier to understand how the capture relates to an issue you are seeing, it is even better if you can include a movie of your screen showing when the problem happens, and also include the precise timestamp in that video.
-The easiest way to have timestamps appear in your video is to download and xref:Shows.adoc#opening-shows[open] the xref:attachment$Timestamp.bls[Timestamp show] that is embedded in this guide, and position its window near the part of your screen where you are capturing the issue.
-The Timestamp show looks like this:
-
-image:TimestampShow.png[Timestamp Show,477,244]
-
-The timestamps it displays are identical to the ones that Wireshark writes in the capture file, which makes it possible to correlate things happening on the screen with packets in the capture.
-
-If there is room to have the Wireshark capture window appear in your video also, great!
-That can be very helpful, but the timestamp window is easier to read at small movie sizes.
-
-[NOTE]
-====
-In case you are curious, the code that implements this Timestamp show is very short:
-
-.Global Setup Expression
-[source,clojure,opts=novalidate]
-----
-(show/require-version show "0.5.5")  ;; <1>
-(swap! globals assoc :running true)  ;; <2>
-(let [formatter (java.text.SimpleDateFormat. "HH:mm:ss.SSS")
-      timestamp (seesaw/label :text "00:00:00.0000"
-                              :halign :center :valign :center
-                              :font "DSEG7 Classic-40")]
-  (show/block-tracks show timestamp)  ;; <3>
-  (future  ;; <4>
-    (loop []
-      (seesaw/invoke-now
-        (seesaw/value! timestamp (.format formatter (java.util.Date.))))
-      (Thread/sleep 33)
-      (when (:running @globals) (recur)))))
-----
-
-<1> Check that the version of BLT is new enough for this show to work.
-
-<2> Set a `:running` flag that we can use to stop the animation thread (below).
-
-<3> Update the show window to reflect that it does not use tracks, also replacing the normal content of the window with the big timestamp label.
-
-<4> Create a background animation thread to update the label 30 times each second.
-
-And when the window closes, we tell the animation thread to stop by removing the `:running` flag:
-
-.Global Shutdown Expression
-[source,clojure,opts=novalidate]
-----
-(swap! globals dissoc :running)
-----
-
-Since those are the only things in the show, the file is only 560 bytes long.
-====
-
-=== GitHub Issues
-
-If you have discussed your issue in the Zulip community as described <<contact-channels,above>>, and been informed that you have found something worth tracking as an issue on GitHub, you can open that https://github.com/Deep-Symmetry/beat-link-trigger/issues[Issue] directly on the project’s GitHub page.
-
-In any case, even if Deep Symmetry is unable to investigate your report immediately (since this is free software developed during our spare time), we very much appreciate you taking the effort to send it.
+To make it easier to understand how the capture relates to an issue you are seeing, it is even better if you can include a screen recording that shows when the problem happens, with a clock visible on screen.
 
 [#inspecting]
 == Inspecting Locals and Globals
@@ -381,21 +329,13 @@ This namespace is also configured to include Clojure's developer-friendly functi
 BLT also adds some helper functions you can use to switch between important expression namespaces:
 
 * `(in-triggers-ns)`: Switch to the Triggers window expressions namespace just described.
-* `(in-show-ns)`: Displays a list of any show files that are currently open, and lets you type a number to switch to the private namespace that is used for that show’s expressions.
 * `(in-core-ns)`: Switch to the namespace in which BLT places you when you run it from source, which includes functions like `(start)` which tell it to start up.
 
-All of these namespaces include Clojure’s developer-friendly functions, and the above three special BLT namespace-switching functions to make it easy to jump around.
+All of these namespaces include Clojure’s developer-friendly functions, and the above BLT namespace-switching functions to make it easy to jump around.
 
-But be careful if you are inside a show's namespace when you close the show! That deletes the namespace, which means none of the friendly functions you were relying on, including `(in-core-ns)` exist for your REPL any more!
-Reopening the show won't help either, because that creates a new unique namespace for the new instance.
-You will need to use an Emacs function like `cider-repl-set-ns` (normally bound to kbd:C-c M-n[]) to switch back to `beat-link-trigger.core`.
-If you're using Cursive, you may need to close your remote REPL connection and start a new one.
 ====
 
 The https://clojure.org/reference/repl_and_main[Clojure documentation] mentions some of the things you can do at the REPL (although you can ignore the parts that talk about how to start Clojure; Beat Link Trigger has already done that for you).
 There is a page about https://clojure.org/guides/repl/basic_usage[basic usage], https://clojure.org/guides/repl/navigating_namespaces[navigating namespaces], and a
 https://clojure.org/guides/repl/annex_community_resources[collection of resources] describing REPLs and the mindset of using them effectively.
 (The navigation links on the left side and top of those pages can take you other good places for learning about the REPL, Clojure, troubleshooting, and so on.)
-
-For more ideas specifically about how to explore Beat Link Trigger from a Clojure IDE, mention you are doing it on the https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[Zulip
-channel]!

@@ -3,7 +3,9 @@
   managing online presence."
   (:require [beat-link-trigger.logs :as logs]
             [beat-link-trigger.menus :as menus]
+            [beat-link-trigger.mixer :as mixer]
             [beat-link-trigger.mtc-window :as mtc-window]
+            [beat-link-trigger.network-log :as network-log]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.settings :as settings]
             [beat-link-trigger.triggers :as triggers]
@@ -38,7 +40,11 @@
   (seesaw/invoke-now
    (.setContextClassLoader (Thread/currentThread) @dynamic-class-loader)  ; This is getting reset somewhere.
    (triggers/start))
-  (mtc-window/restore-from-preferences))
+  (mtc-window/restore-from-preferences)
+  (mixer/start!)
+  ;; Open Player Status right away, in front. It shows that players are offline until they appear.
+  (when (triggers/player-status-on-launch?)
+    (triggers/show-player-status)))
 
 (defn start
   "Set up logging, set up our user interface look-and-feel, then make
@@ -50,6 +56,7 @@
    (start {}))
   ([{:keys [offline reset config] :as options}]
    (logs/init-logging)
+   (network-log/install-appender)  ; Feed the Network Activity window.
    (timbre/info "Beat Link Trigger starting.")
 
    ;; Set up a dynamic class loader so that users can add new jars or Maven dependencies for their
@@ -63,15 +70,21 @@
      ;; Sadly, this no longer works in current macOS versions, so we
      ;; need to continue to rely on the bundle descriptor, and lack
      ;; a valid name when running in development or as a loose jar.
-     (System/setProperty "apple.awt.application.name" "Beat Link Trigger")
+     (System/setProperty "apple.awt.application.name" "Beat Link Trigger Ultimate")
 
      ;; Allow dark title bars. This is supposed to be back-ported to Java 11.0.8,
      ;; but it is not yet working either.
      (System/setProperty "apple.awt.application.appearance" "system")
 
+     ;; Draw with Apple's Metal graphics pipeline on the Mac, which keeps the scrolling waveforms smooth.
+     ;; This must be set before the first window is created.
+     (when (nil? (System/getProperty "sun.java2d.metal"))
+       (System/setProperty "sun.java2d.metal" "true"))
+
      ;; Switch to the Swing Event Dispatch Thread to configure the user interface.
      (seesaw/invoke-now
        (seesaw/native!) ; Adopt as native a look-and-feel as possible.
+       (util/install-app-icon!)  ; Dock or taskbar icon when running from the jar or source.
        (System/setProperty "apple.laf.useScreenMenuBar" "false") ; Except put menus in frames.
        (ui-scale/apply-saved-zoom)  ; Restore the interface zoom before the look and feel is installed.
        (prefs/set-ui-theme)
@@ -128,7 +141,7 @@
                               (prefs/set-ui-theme dark?))))
 
        ;; Honor the user's preferred waveform style
-       (let [selected-style (get settings/wave-styles (:waveform-style preferences "RGB"))]
+       (let [selected-style (get settings/wave-styles (:waveform-style preferences "3-Band"))]
          (if selected-style
            (.setPreferredStyle (org.deepsymmetry.beatlink.data.WaveformFinder/getInstance) selected-style)
            (timbre/error "Unsupported :waveform-style found in preferences:" (:waveform-style preferences)))))

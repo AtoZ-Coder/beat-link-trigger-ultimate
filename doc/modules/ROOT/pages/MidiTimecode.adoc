@@ -1,0 +1,64 @@
+= MIDI Timecode Output
+include::partial$PagePreamble.adoc[]
+
+Beat Link Trigger Ultimate can send MIDI Time Code (MTC) that follows the playback position of a player.
+Lighting desks, video servers, and DAWs that lock to MTC can then follow the track the DJ is playing.
+
+The timecode is the position within the current track, plus an optional start hour.
+So a track that has played for 1 minute 30 seconds sends `00:01:30:00`, or `01:01:30:00` with a start hour of 1.
+
+NOTE: MTC is the only MIDI output left in this version.
+Triggers send OSC instead of MIDI notes or controllers.
+
+[#opening]
+== Opening the Window
+
+Choose menu:Network[MIDI Timecode Output] in the Triggers window.
+The window can stay open during the show, and closing it does not stop sending.
+
+[#settings]
+== Settings
+
+Send MIDI timecode:: Turns sending on or off.
+
+MIDI output:: The MIDI port to send to.
+On a Mac, use an IAC Driver bus to reach software on the same computer, or a USB or network MIDI interface to reach other hardware.
+
+Frame rate:: 24, 25, or 30 frames per second.
+Match the frame rate your receiving software expects.
+
+Start hour:: The hour added to every timecode value.
+Many desks and video servers use hour 1 so timecode never goes negative.
+
+Follow active player:: When checked, timecode follows the tempo master while it is playing.
+If the tempo master is not playing, it follows the lowest-numbered player that is playing.
+Use this when DJs mix between decks and the show should follow whichever track is “on.”
+
+Or follow player:: When *Follow active player* is not checked, timecode follows only this player number.
+
+The status line at the bottom shows what is happening:
+“Not sending,” “MIDI output not available,” “Waiting for a playing player,” or the player being followed and the current timecode.
+
+Your settings are saved, and sending starts again by itself the next time you launch the app.
+
+[#behavior]
+== How Timecode Behaves
+
+* While the followed player plays, the app sends quarter-frame messages, four per frame, the normal running form of MTC.
+* When playback starts, or the position jumps (a hot cue, a loop, a needle drop, a new track), it first sends a full-frame message so receivers relocate at once.
+* While paused, moving the position sends a single full-frame message, so receivers move to the new spot and hold still.
+* When the followed player switches (for example, a new tempo master takes over), timecode jumps to that player’s position.
+
+TIP: Timecode needs track position information.
+It is most precise with CDJ-3000s, which send high-precision position updates.
+Older players are tracked from beat packets and the beat grid, so the track must be analyzed in rekordbox.
+
+[#testing]
+== Testing Before the Show
+
+1. Open the window while online, with your receiving software listening on the chosen MIDI port.
+2. Play a track and check that the receiver shows timecode running, and that the status line shows the same value.
+3. Jump to a hot cue and check that the receiver relocates.
+4. Pause, and check that the receiver stops.
+
+If the receiver drifts or stutters, try a different frame rate, and make sure no other program is also sending MTC to the same port.

@@ -1,7 +1,11 @@
 (ns beat-link-trigger.players
   "Provides the user interface for seeing the status of active
   players."
-  (:require [beat-link-trigger.prefs :as prefs]
+  (:require [beat-link-trigger.a9-panel :as a9]
+            [beat-link-trigger.connection :as connection]
+            [beat-link-trigger.mixer :as mixer]
+            [beat-link-trigger.palette :as palette]
+            [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.simulator :as simulator]
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
@@ -203,7 +207,7 @@
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setStroke g (java.awt.BasicStroke. 2.0))
     (.setPaint g (if (playing? n)
-                   Color/GREEN Color/DARK_GRAY))
+                   palette/green palette/outline))
     (.draw g outline)
     (.setFont g (util/get-display-font :orbitron Font/PLAIN 12))
     (let [frc    (.getFontRenderContext g)
@@ -224,8 +228,8 @@
          (.isOnAir status))))
 
 (def near-black
-  "A gray that is close to black."
-  (Color. 20 20 20))
+  "The idle outline color, from the Ultimate palette."
+  palette/outline)
 
 (defn- paint-on-air
   "Draws an indication of whether the player being monitored by a row
@@ -239,7 +243,7 @@
         outline (java.awt.geom.RoundRectangle2D$Double. 1.0 1.0 (- w 2.0) (- h 2.0) 10.0 10.0)]
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setStroke g (java.awt.BasicStroke. 2.0))
-    (.setPaint g (if (on-air? n) Color/RED near-black))
+    (.setPaint g (if (on-air? n) palette/red near-black))
     (.draw g outline)
     (.setFont g (util/get-display-font :teko Font/BOLD 18))
     (let [frc    (.getFontRenderContext g)
@@ -319,8 +323,8 @@
         frac-frame (if half-frame (if (even? half-frame) "0" "5") "-")]
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (.setPaint g (case [remain? (and simulator? (not (prefs/dark-mode?)))]
-                   [true false]  (Color. 255 200 200)
-                   [false false] Color/white
+                   [true false]  palette/soft-red
+                   [false false] palette/text
                    [true true]   Color/red
                    [false true]  Color/black))
     (.setFont g (util/get-display-font :teko Font/PLAIN 16))
@@ -386,7 +390,7 @@
   (when-let [[pitch tempo master synced bpm-only] (tempo-values n)]
     (let [abs-pitch       (Math/abs (double pitch))]
       (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
-      (.setPaint g (Color/WHITE))
+      (.setPaint g palette/text)
       (.setFont g (util/get-display-font :teko Font/PLAIN 16))
       (.drawString g "Tempo" (int 4) (int 16))
       (.setFont g (util/get-display-font :teko Font/BOLD 20))
@@ -396,13 +400,13 @@
       (.setFont g (util/get-display-font :teko Font/PLAIN 14))
       (.drawString g "%" (int 56) (int 40)))
     (when synced
-      (when bpm-only (.setPaint g Color/YELLOW))
+      (when bpm-only (.setPaint g palette/amber))
       (let [frame (java.awt.geom.RoundRectangle2D$Double. 40.0 4.0 24.0 15.0 4.0 4.0)]
         (.fill g frame)
         (.setPaint g Color/BLACK)
         (.setFont g (util/get-display-font :teko Font/PLAIN (if bpm-only 15 14)))
         (.drawString g (if bpm-only "BPM" "SYNC") (int 42) (int 16))))
-    (.setPaint g (if master Color/ORANGE Color/WHITE))
+    (.setPaint g (if master palette/amber palette/text))
     (let [frame        (java.awt.geom.RoundRectangle2D$Double. 68.0 1.0 50.0 38.0 8.0 8.0)
           clip         (.getClip g)
           tempo-string (clojure.string/replace (format-tempo tempo) " " "!")]
@@ -416,10 +420,55 @@
             (.setClip g clip))
         (.drawString g "BPM" (int 97) (int 36)))
       (.setFont g (util/get-display-font :segment Font/PLAIN 16))
-      (.setColor g (if master Color/ORANGE Color/WHITE))
+      (.setColor g (if master palette/amber palette/text))
       (.drawString g (subs tempo-string 0 4) (int 68) (int 22))
       (.setFont g (util/get-display-font :segment Font/PLAIN 12))
       (.drawString g (subs tempo-string 4) (int 107) (int 22)))))
+
+(defn- paint-big-tempo
+  "Draws the dominant tempo display for a player row: the effective BPM
+  in large digits (amber when this player is tempo master), the pitch
+  percentage beneath it, and MASTER or SYNC badges. Designed for a
+  component 200 by 80 pixels. Arguments are player number, the
+  component being drawn, and the graphics context in which drawing is
+  taking place."
+  [n _ ^Graphics2D g]
+  (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
+  (.setRenderingHint g RenderingHints/KEY_TEXT_ANTIALIASING RenderingHints/VALUE_TEXT_ANTIALIAS_ON)
+  (let [[pitch tempo master synced bpm-only] (tempo-values n)
+        tempo-color                          (if master palette/amber palette/text)
+        tempo-string                         (clojure.string/replace (format-tempo tempo) " " "!")]
+    ;; Label and badges along the top.
+    (.setPaint g palette/muted)
+    (.setFont g (util/get-display-font :teko Font/PLAIN 15))
+    (.drawString g "BPM" (int 2) (int 13))
+    (letfn [(badge [x text ^Color fill]
+              (let [frame (java.awt.geom.RoundRectangle2D$Double. (double x) 1.0 46.0 15.0 5.0 5.0)]
+                (.setPaint g fill)
+                (.fill g frame)
+                (.setPaint g Color/BLACK)
+                (.setFont g (util/get-display-font :teko Font/BOLD 14))
+                (let [bounds (.getStringBounds (.getFont g) ^String text (.getFontRenderContext g))]
+                  (.drawString g ^String text (float (+ x (/ (- 46.0 (.getWidth bounds)) 2.0))) (float 13.0)))))]
+      (when master (badge 150 "MASTER" palette/amber))
+      (when synced (badge 100 (if bpm-only "BPM" "SYNC") (if bpm-only palette/amber palette/green))))
+    ;; The tempo itself, as large as the space allows.
+    (.setPaint g tempo-color)
+    (.setFont g (util/get-display-font :segment Font/PLAIN 42))
+    (let [whole (subs tempo-string 0 4)
+          width (.stringWidth (.getFontMetrics g) whole)]
+      (.drawString g whole (int 0) (int 60))
+      ;; The tenths sit right after the decimal point, a little smaller.
+      (.setFont g (util/get-display-font :segment Font/PLAIN 28))
+      (.drawString g (subs tempo-string 4) (float (+ width 2.0)) (float 60.0)))
+    ;; Pitch underneath, smaller.
+    (when pitch
+      (let [abs-pitch (Math/abs (double pitch))
+            sign      (if (< abs-pitch 0.025) " " (if (neg? pitch) "-" "+"))]
+        (.setPaint g palette/muted)
+        (.setFont g (util/get-display-font :teko Font/PLAIN 18))
+        (.drawString g (str sign (String/format java.util.Locale/ROOT "%.2f" (to-array [abs-pitch])) "%")
+                     (int 2) (int 78))))))
 
 (defn generic-media-image
   "Return an image that can be used as generic album artwork for the
@@ -602,6 +651,56 @@
                         "Mounted")]
     (str media-name (util/media-contents details))))
 
+(defn- layout-player-row
+  "Arranges the components of a Player Status cell into one full-width
+  row at scale factor `s`. A header line across the full width shows
+  the player number, the whole track title and the artist. Below it, a
+  narrow block on the left leads with the tempo, with the other details
+  small beneath it. The scrolling waveform
+  takes the rest of the row, with the play position fixed under a
+  center needle, and the whole-track overview runs underneath. Returns
+  the row and the information block."
+  [s {:keys [player title-label artist-label big-tempo on-air beat time remain mood-label bank-label
+             usb-gear usb-label usb-name sd-gear sd-label sd-name art detail preview n]}]
+  (let [gap        (scaled s 3)
+        info-width (scaled s 236)
+        name-wmax  (str "wmax " (scaled s 70))
+        ;; The player number, full track title and artist run across the whole row, so long titles are never cut.
+        header     (mig/mig-panel
+                    :background palette/black
+                    :constraints [(str "insets " gap " " gap " 0 " gap ", gap " (scaled s 8)) "[][grow 0, shrink 0][grow]" ""]
+                    :items [[player "aligny center"]
+                            [title-label "aligny baseline"]
+                            [artist-label "aligny baseline, wmin 0, growx"]])
+        info       (mig/mig-panel
+                    :background palette/black
+                    :constraints [(str "insets " gap ", gap " gap " " (scaled s 1) ", width " info-width "!")
+                                  "" ""]
+                    :items [[big-tempo "span, wrap"]
+                            [on-air "span, split 2"] [beat "aligny center, wrap"]
+                            [time "span, split 2"] [remain "wrap"]
+                            [mood-label "span, split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]
+                            [usb-gear "span, split 6, hidemode 3"] [usb-label ""] [usb-name name-wmax]
+                            [sd-gear "hidemode 3"] [sd-label (str "gapleft " (scaled s 8))]
+                            [sd-name name-wmax]])
+        wave-panel (mig/mig-panel
+                    :background palette/black
+                    :constraints [(str "insets " gap ", gap 0, fill") "[grow]" ""]
+                    :items (if detail
+                             [[detail (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 60) ", wrap")]
+                              [preview (str "growx, wmin " (scaled s 300) ", height " (scaled s 40) "!")]]
+                             [[preview (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 56))]]))
+        row        (seesaw/border-panel :id (keyword (str "player-" n))
+                                        :background palette/black
+                                        :north header
+                                        :west info
+                                        :center wave-panel)]
+    (.setVisible ^JComponent art false)  ; Artwork is not shown in the compact rows.
+    ;; Separate the stacked rows, and remember the information block so the window can tell how wide it is.
+    (.setBorder ^JComponent row (javax.swing.BorderFactory/createMatteBorder 0 0 1 0 palette/outline))
+    (.putClientProperty ^JComponent row ::info info)
+    {:row row :info info}))
+
 (defn- create-player-cell
   "Create a cell for a player, given the shutdown channel, the scale
   factor at which to draw the cell, an atom holding the waveform detail
@@ -612,75 +711,59 @@
   (let [s              (double scale)
         text-font      (let [^Font base (UIManager/getFont "Label.font")]
                          (.deriveFont base (float (* s 13.0))))
-        text-width     (str "width " (scaled s 280) "!")
-        art            (scaled-canvas s 80 80 (partial paint-art n))
+        art            (scaled-canvas (* s 0.7) 80 80 (partial paint-art n))  ; Drawn at 80 pixels, shown at 56.
         preview        (SharpWaveformPreviewComponent. (int n))
         on-air         (scaled-canvas s 55 20 (partial paint-on-air n))
         last-on-air    (atom nil)
         beat           (scaled-canvas s 55 5 (partial paint-beat n))
         last-beat      (atom nil)
-        player         (scaled-canvas s 56 56 (partial paint-player-number n))
+        player         (scaled-canvas (* s 0.7) 56 56 (partial paint-player-number n))
         last-playing   (atom nil)
-        time           (scaled-canvas s 140 40 (partial paint-time n false false))
+        time           (scaled-canvas (* s 0.7) 140 40 (partial paint-time n false false))
         last-time      (atom nil)
-        remain         (scaled-canvas s 140 40 (partial paint-time n true false))
+        remain         (scaled-canvas (* s 0.7) 140 40 (partial paint-time n true false))
         last-remain    (atom nil)
-        tempo          (scaled-canvas s 120 40 (partial paint-tempo n))
+        tempo          (scaled-canvas s 200 80 (partial paint-big-tempo n))
+        big-tempo      tempo
         last-tempo     (atom nil)
+        small-font     (let [^Font base (UIManager/getFont "Label.font")]
+                         (.deriveFont base (float (* s 10.5))))
         title-label    (seesaw/label :text "[track metadata not available]"
-                                     :font (Font. "sansserif" Font/ITALIC (scaled s 14)) :foreground Color/yellow)
-        artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/BOLD (scaled s 13))
-                                     :foreground Color/green)
-        usb-name       (seesaw/label :id :usb-name :foreground :white :font text-font
+                                     :font (Font. "sansserif" Font/BOLD (scaled s 16)) :foreground palette/text)
+        artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/PLAIN (scaled s 13))
+                                     :foreground palette/light-blue)
+        usb-name       (seesaw/label :id :usb-name :foreground palette/muted :font small-font
                                      :text (if (opus-quad?)
                                              (first (opus-slot-state n))
                                              "Empty"))
         usb-gear       (seesaw/button :id :usb-gear :icon (prefs/gear-icon false) :enabled? (opus-quad?)
                                       :popup (partial slot-popup n :usb usb-name)
                                       :visible? (and (opus-quad?) (<= n num-opus-usb-slots)))
-        usb-label      (seesaw/label :id :usb-label :foreground :white :font text-font
+        usb-label      (seesaw/label :id :usb-label :foreground palette/muted :font small-font
                                      :text (if (opus-quad?)
                                              (if (> n num-opus-usb-slots) "" (str "USB " n ":"))
                                              "USB:"))
-        sd-name        (seesaw/label :id :sd-name :foreground :white :font text-font :text (if (opus-quad?) "" "Empty"))
+        sd-name        (seesaw/label :id :sd-name :foreground palette/muted :font small-font
+                                     :text (if (opus-quad?) "" "Empty"))
         sd-gear        (seesaw/button :id :sd-gear :icon (prefs/gear-icon false) :enabled? false
                                       :popup (partial slot-popup n :sd sd-name)
                                       :visible? false)
-        sd-label       (seesaw/label :id :sd-label :foreground :white :font text-font
+        sd-label       (seesaw/label :id :sd-label :foreground palette/muted :font small-font
                                      :text (if (opus-quad?) "" "SD:"))
         detail         (when @should-show-details (SharpWaveformDetailComponent. (int n)))
-        zoom-slider    (when @should-show-details
-                         (seesaw/slider :id :zoom :min 1 :max 32 :value (get @detail-zooms n 4)
-                                        :listen [:state-changed (fn [e]
-                                                                  (swap! detail-zooms assoc n (seesaw/value e))
-                                                                  (.setScale detail (seesaw/value e)))]))
-        zoom-label     (when @should-show-details (seesaw/label :id :zoom-label :text "Zoom" :font text-font))
-        mood-icon      (IconFontSwing/buildIcon FontAwesome/BOLT (float (* s 13.0)) Color/white)
-        mood-label     (seesaw/label :id :mood-label :text "High" :foreground :white :font text-font
-                                     :icon mood-icon :halign :right :visible? false)
-        bank-icon      (IconFontSwing/buildIcon FontAwesome/SLIDERS (float (* s 13.0)) Color/white)
-        bank-label     (seesaw/label :id :bank-label :text "Natural 2" :foreground :white :font text-font
-                                     :icon bank-icon :halign :right :visible? false)
-        row            (mig/mig-panel
-                        :id (keyword (str "player-" n))
-                        :background (Color/BLACK)
-                        :items (concat [[title-label (str text-width ", push, span 3, split 2")]
-                                        [mood-label "right"]
-                                        [art "right, spany 4, wrap, hidemode 2"]
-                                        [artist-label (str text-width ", span 3, split 2")]
-                                        [bank-label "right, wrap unrelated"]
-                                        [usb-gear "split 2, right"] [usb-label "right"]
-                                        [usb-name (str text-width ", span 2, wrap")]
-                                        [sd-gear "split 2, right"] [sd-label "right"]
-                                        [sd-name (str text-width ", span 2, wrap")]]
-                                       (when @should-show-details
-                                         [[zoom-slider "span 4, grow, split 2"] [zoom-label "wrap"]
-                                          [detail (str "span, grow, wrap, hidemode 3, hmin " (scaled s 92))]])
-                                       [[on-air "flowy, split 2, bottom"]
-                                        [beat "bottom"] [time ""] [remain ""] [tempo "wrap"]
-                                        [player "left, bottom"]
-                                        [preview (str "width " (scaled s 408) "!, height " (scaled s 56)
-                                                      "!, right, bottom, span")]]))
+        mood-icon      (IconFontSwing/buildIcon FontAwesome/BOLT (float (* s 10.5)) palette/muted)
+        mood-label     (seesaw/label :id :mood-label :text "High" :foreground palette/muted :font small-font
+                                     :icon mood-icon :visible? false)
+        bank-icon      (IconFontSwing/buildIcon FontAwesome/SLIDERS (float (* s 10.5)) palette/muted)
+        bank-label     (seesaw/label :id :bank-label :text "Natural 2" :foreground palette/muted :font small-font
+                                     :icon bank-icon :visible? false)
+        {:keys [row info]} (layout-player-row s {:player player :title-label title-label
+                                                 :artist-label artist-label :big-tempo big-tempo
+                                                 :on-air on-air :beat beat :time time :remain remain
+                                                 :mood-label mood-label :bank-label bank-label
+                                                 :usb-gear usb-gear :usb-label usb-label :usb-name usb-name
+                                                 :sd-gear sd-gear :sd-label sd-label :sd-name sd-name
+                                                 :art art :detail detail :preview preview :n n})
         md-listener    (reify TrackMetadataListener
                          (metadataChanged [_this md-update]
                            (when (= n (.player md-update))
@@ -729,8 +812,16 @@
 
     ;; Display the magnify cursor over the waveform detail component,
     ;; and open a standalone window on the waveform when it is clicked.
-    (.setCursor detail @magnify-cursor)
-    (seesaw/listen detail :mouse-clicked (fn [_] (open-waveform-window n detail)))
+    ;; The mouse wheel zooms the scrolling waveform in and out, remembered across rebuilds.
+    (when detail
+      (.setCursor detail @magnify-cursor)
+      (seesaw/listen detail :mouse-clicked (fn [_] (open-waveform-window n detail)))
+      (seesaw/listen detail :mouse-wheel-moved
+                     (fn [^java.awt.event.MouseWheelEvent e]
+                       (let [zoom (max 1 (min 32 (+ (.getScale ^SharpWaveformDetailComponent detail)
+                                                    (Integer/signum (.getWheelRotation e)))))]
+                         (swap! detail-zooms assoc n zoom)
+                         (.setScale ^SharpWaveformDetailComponent detail (int zoom))))))
 
     ;; Show the slot track loading menus on ordinary mouse presses on the buttons too.
     (seesaw/listen usb-gear
@@ -757,7 +848,7 @@
     (when-not (opus-quad?) (.addMountListener metadata-finder mount-listener))  ; React to media mounts and ejection.
 
     ;; Set the initial state of the interface.
-    (when detail (.setScale detail (seesaw/value zoom-slider)))
+    (when detail (.setScale ^SharpWaveformDetailComponent detail (int (get @detail-zooms n 3))))
     (update-metadata-labels (.getLatestMetadataFor metadata-finder (int n)) n title-label artist-label)
     (when-let [tag (.getLatestTrackAnalysisFor analysis-finder (int n) ".EXT" "PSSI")]
       (update-phrase-labels (.body tag) mood-label bank-label))
@@ -815,16 +906,26 @@
   the screen, and shown."
   [trigger-frame globals]
   (let [^JFrame window @player-window]
-    (util/restore-window-position window :player-status trigger-frame)
+    (ui-scale/restore-window window :player-status trigger-frame)  ; Same display as last time, if connected.
     (seesaw/show! window)
     (.toFront window)
     (.setAlwaysOnTop window (boolean (:player-status-always-on-top @globals)))))
+
+(defn no-player-text
+  "Returns the text that explains why no players are shown, based on
+  our connection state."
+  []
+  (case @connection/state
+    :reconnecting (str "<html><center>Players offline.<br>Looking for players, will connect automatically.<br>"
+                       "<small>Network menu, Network Activity shows what we see.</small></center></html>")
+    :offline      "<html><center>Offline.<br>Check Online in the Network menu to look for players.</center></html>"
+    "No players are currently visible on the network."))
 
 (defn build-no-player-indicator
   "Creates a label with a large border that reports the absence of any
   players on the network."
   []
-  (let [^JLabel no-players (seesaw/label :text "No players are currently visible on the network."
+  (let [^JLabel no-players (seesaw/label :text (no-player-text) :halign :center
                                          :font (util/get-display-font :orbitron Font/PLAIN 16))]
     (.setBorder no-players (javax.swing.border.EmptyBorder. 10 10 10 10))
     no-players))
@@ -845,11 +946,11 @@
 (defn- default-column-calculator
   "The function to use to calculate the number of columns the player
   status window should have if the user hasn't expressed their own
-  preferences via the `:player-status-columns` trigger global. Use a
-  single column until we exceed two players, then two columns until we
-  exceed four players."
-  [num-players]
-  (inc (quot (dec num-players) 2)))
+  preferences via the `:player-status-columns` trigger global. Players
+  are always stacked top to bottom in full-width rows, so this is one
+  column."
+  [_num-players]
+  1)
 
 (defn- player-columns
   "Determine how many columns the player status window should have,
@@ -889,11 +990,11 @@
 ;; How the Player Status window chooses columns and scale.
 ;;
 ;; When the window is at the size it packs to, cells are drawn at the
-;; interface zoom factor and arranged by `player-columns`. Once the
-;; user resizes or maximizes the window, cells are rebuilt at whatever
-;; scale, and arranged in whatever number of columns, fills the window
-;; best. A column count set through `:player-status-columns` is always
-;; honored.
+;; interface zoom factor and stacked in one column (unless the user set
+;; `:player-status-columns`). Once the user resizes or maximizes the
+;; window, the rows share its height equally and are rebuilt at the
+;; scale that fills it: taller rows get larger text and displays,
+;; while the waveforms stretch across whatever width is left.
 
 (def ^:private min-fit-scale
   "The smallest scale at which cells will be drawn to fit a small
@@ -902,7 +1003,12 @@
 
 (def ^:private max-fit-scale
   "The largest scale at which cells will be drawn to fill a big window."
-  4.0)
+  3.0)
+
+(def ^:private max-info-share
+  "The largest share of a row's width the information block may take
+  when scaling up, so the waveforms always keep most of the row."
+  0.28)
 
 (defn- visible-player-cells
   "Returns the cells of the players currently visible on the network.
@@ -910,24 +1016,21 @@
   which has two USB slots instead. If we are in Opus Quad mode, the
   labels will already be in the right state."
   [players]
-  (doall (keep-indexed (fn [index player]
+  (if-not (.isRunning virtual-cdj)
+    []  ; While offline, cells could not show anything, so we show the no-players indicator.
+    (doall (keep-indexed (fn [index player]
                          (when-let [device (.getLatestAnnouncementFrom device-finder (inc index))]
                            (when-not (opus-quad?) (update-slot-labels player device))
                            player))
-                       players)))
+                       players))))
 
 (defn- players-present
   "Builds a grid to contain the cells of the players which are
   currently visible on the network, and if there are none, to contain
-  the no-players indicator. By default, if there are two or fewer
-  players, the grid will have a single column, which is friendlier to
-  the smaller screens that are often available front of house. If
-  there are four or fewer, which will be the case for setups prior to
-  the CDJ-3000 and DJM-V10, then the grid will have two columns. And
-  if there are more than four players, the grid will have three
-  columns. The user can override this default logic by setting a value
-  under the key `:player-status-columns` in the trigger globals, and a
-  resized window passes in the column count that fits it best."
+  the no-players indicator. Players are stacked top to bottom, one
+  full-width row each, sharing the height equally. The user can ask
+  for more columns by setting a value under the key
+  `:player-status-columns` in the trigger globals."
   [visible no-players columns]
   (let [grid (seesaw/grid-panel :id :players :background Color/BLACK
                                 :columns (max 1 (int (or columns (player-columns visible)))))]
@@ -968,6 +1071,49 @@
   Kept so that Global Setup Expressions which set it still work."}
   allow-ugly-resizing (atom false))
 
+(def ^:private a9-max-share
+  "The most of the window's width the A9 panel may take."
+  0.42)
+
+(def ^:private a9-status-h
+  "Height of the status line above the A9 panel, in pixels at scale 1."
+  26)
+
+(defn- a9-panel-width
+  "How wide the A9 panel should be for content `w` by `h` pixels: as wide
+  as its shape needs at full height, but never more than its share."
+  ^long [w h]
+  (long (max 0 (min (* a9-max-share w)
+                    (* (/ a9/width a9/height) (- h a9-status-h 12))))))
+
+(defn- create-a9-panel
+  "The DJM-A9 panel shown on the right of Player Status while mixer MIDI
+  data arrives. Draws the whole mixer scaled to fit, with a status line
+  naming where the data comes from."
+  ^JComponent []
+  (doto (proxy [javax.swing.JPanel] []
+          (paintComponent [^Graphics2D g]
+            (try
+              (let [^javax.swing.JPanel this this
+                    w (.getWidth this)
+                    h (.getHeight this)
+                    {:keys [availability network channels global]} (mixer/snapshot)]
+                (.setColor g Color/BLACK)
+                (.fillRect g 0 0 w h)
+                (.setColor g palette/outline)
+                (.fillRect g 0 0 1 h)
+                (.setRenderingHint g RenderingHints/KEY_TEXT_ANTIALIASING RenderingHints/VALUE_TEXT_ANTIALIAS_ON)
+                (.setFont g (Font. Font/SANS_SERIF Font/PLAIN 14))
+                (.setColor g palette/green)
+                (.drawString g (str "DJM-A9   " (:text availability)) 12 18)
+                (a9/paint g 8 a9-status-h (- w 12) (- h a9-status-h 6)
+                          {:channels channels
+                           :global   (assoc-in global [:beat-fx :bpm] (:bpm network))}))
+              (catch Throwable t
+                (timbre/debug t "Problem drawing A9 panel")))))
+    (.setBackground Color/BLACK)
+    (.setVisible false)))
+
 (defn- create-window
   "Creates the Player Status window. It can be resized and maximized;
   once its size differs from the size it packs to, the player cells
@@ -978,26 +1124,46 @@
     (util/load-fonts)
     (let [^JFrame root  (seesaw/frame :title "Player Status"
                                       :on-close :dispose)
+          _             (util/set-window-icon! root)
           no-players    (build-no-player-indicator)
           detail-zooms  (atom {})
+          ;; The A9 panel sits on the right, shown only while mixer MIDI data arrives.
+          a9-panel      (create-a9-panel)
+          a9-shown?     (fn [] (.isVisible a9-panel))
+          size-a9!      (fn [w h]
+                          (.setPreferredSize a9-panel (Dimension. (int (if (a9-shown?) (a9-panel-width w h) 0))
+                                                                  (int (max 1 h)))))
           ;; :scale and :cells describe the current cells, :chan shuts them down, :natural is their size
           ;; at scale 1.0, :columns is the current column count, and :packed-size the size the window
           ;; had after we last packed it.
           state         (atom {})
+          ;; Player cells are only built while online. Building them starts the finders (and the
+          ;; VirtualCdj) through the waveform components, which would block the Swing thread while
+          ;; offline. While offline the window shows just the players-offline indicator.
           build-cells!  (fn [scale]
-                          (let [old-chan          (:chan @state)
-                                chan              (async/promise-chan)
-                                cells             (create-player-cells chan scale detail-zooms)
-                                ^Dimension size   (.getPreferredSize ^JComponent (first cells))]
+                          (let [old-chan (:chan @state)]
                             (when old-chan (>!! old-chan :done))
-                            (swap! state assoc :scale scale :chan chan :cells cells
-                                   :natural [(max 1.0 (/ (.getWidth size) scale))
-                                             (max 1.0 (/ (.getHeight size) scale))])))
+                            (if-not (.isRunning virtual-cdj)
+                              (swap! state assoc :scale scale :chan nil :cells [] :natural [1.0 1.0]
+                                     :natural-info-w 1.0)
+                              (let [chan            (async/promise-chan)
+                                    cells           (create-player-cells chan scale detail-zooms)
+                                    ^Dimension size (.getPreferredSize ^JComponent (first cells))]
+                                (swap! state assoc :scale scale :chan chan :cells cells
+                                       :natural [(max 1.0 (/ (.getWidth size) scale))
+                                                 (max 1.0 (/ (.getHeight size) scale))]
+                                       :natural-info-w (if-let [^JComponent info (.getClientProperty
+                                                                                  ^JComponent (first cells) ::info)]
+                                                         (max 1.0 (/ (.getWidth (.getPreferredSize info)) scale))
+                                                         1.0))))))
           show-grid!    (fn [visible columns]
                           (swap! state assoc :columns columns)
-                          (seesaw/config! root :content (seesaw/scrollable
-                                                         (players-present visible no-players columns)
-                                                         :hscroll :as-needed :vscroll :as-needed))
+                          (seesaw/config! root :content (seesaw/border-panel
+                                                         :background Color/BLACK
+                                                         :center (seesaw/scrollable
+                                                                  (players-present visible no-players columns)
+                                                                  :hscroll :as-needed :vscroll :as-needed)
+                                                         :east a9-panel))
                           (.revalidate (.getRootPane root))
                           (.repaint root))
           pack!         (fn []
@@ -1006,27 +1172,43 @@
                               (build-cells! zoom))
                             (let [visible (visible-player-cells (:cells @state))]
                               (show-grid! visible (player-columns visible))
+                              (when (a9-shown?)
+                                ;; Natural size: as tall as the player rows, as wide as the mixer's shape needs.
+                                (let [[_ nat-h] (:natural @state)
+                                      cols      (max 1 (int (player-columns visible)))
+                                      rows      (max 1 (long (Math/ceil (/ (double (max 1 (count visible))) cols))))
+                                      grid-h    (* rows (double nat-h) (double (or (:scale @state) 1.0)))]
+                                  (size-a9! 1.0E9 (max 480.0 grid-h))))
                               (seesaw/pack! root)
-                              (swap! state assoc :packed-size (.getSize root)))))
+                              (swap! state assoc :packed-size (.getSize root))
+                              ;; Never pack wider than the screen. Shrinking the window makes it user-sized,
+                              ;; so the resize handler fits rows and panel into it.
+                              (let [screen (.getMaximumWindowBounds (java.awt.GraphicsEnvironment/getLocalGraphicsEnvironment))]
+                                (when (> (.getWidth root) (.getWidth screen))
+                                  (.setSize root (int (.getWidth screen)) (int (min (.getHeight root) (.getHeight screen)))))))))
           fit!          (fn []
                           (let [visible (visible-player-cells (:cells @state))
                                 n       (count visible)
                                 content (.getContentPane root)
-                                avail-w (- (.getWidth content) 4)
+                                _       (size-a9! (.getWidth content) (.getHeight content))
+                                avail-w (- (.getWidth content) 4 (if (a9-shown?) (a9-panel-width (.getWidth content)
+                                                                                                  (.getHeight content))
+                                                                     0))
                                 avail-h (- (.getHeight content) 4)]
                             (if (or (zero? n) (< avail-w 50) (< avail-h 50))
                               (show-grid! visible nil)
                               (let [[nat-w nat-h] (:natural @state)
-                                    forced        (user-columns visible)
+                                    forced        (or (user-columns visible) 1)
+                                    info-cap      (/ (* max-info-share avail-w) (double (:natural-info-w @state)))
                                     [fit _]       (best-fit n nat-w nat-h avail-w avail-h forced)
-                                    scale         (fit-scale fit)]
+                                    scale         (fit-scale (min fit info-cap))]
                                 (when (> (Math/abs (- scale (double (:scale @state)))) 0.001)
                                   (build-cells! scale))
                                 ;; The natural size is only an estimate until cells are built at this scale,
                                 ;; so shrink a step if the new cells turn out not to fit.
                                 (let [[nat-w nat-h] (:natural @state)
                                       [refit cols]  (best-fit n nat-w nat-h avail-w avail-h forced)
-                                      rescale       (fit-scale refit)]
+                                      rescale       (fit-scale (min refit info-cap))]
                                   (when (< rescale (:scale @state))
                                     (build-cells! rescale))
                                   (show-grid! (visible-player-cells (:cells @state)) cols))))))
@@ -1036,9 +1218,18 @@
           refresh!      (fn []  ; Players came or went, lay out again for the current window size.
                           (try
                             (when (.isDisplayable root)
+                              (seesaw/config! no-players :text (no-player-text))
                               (if (user-sized?) (fit!) (pack!)))
                             (catch Throwable t
                               (timbre/error t "Problem laying out Player Status window"))))
+          rebuild!      (fn []  ; We went online or offline: fresh cells online, none offline.
+                          (try
+                            (when (.isDisplayable root)
+                              (build-cells! (or (:scale @state) (ui-scale/zoom-factor)))
+                              (refresh!))
+                            (catch Throwable t
+                              (timbre/error t "Problem rebuilding Player Status window"))))
+          state-key     (keyword (gensym "player-status-connection-"))
           resized!      (fn []  ; The window changed size. Fill it, or go back to natural size if it was restored.
                           (try
                             (when (.isDisplayable root)
@@ -1050,21 +1241,40 @@
           resize-timer  (doto (javax.swing.Timer. 150 (reify java.awt.event.ActionListener
                                                         (actionPerformed [_this _] (resized!))))
                           (.setRepeats false))
+          ;; Shows the A9 panel when mixer MIDI starts arriving, hides it when it stops, and
+          ;; redraws it while shown. Laying out again gives the waveforms back the space.
+          a9-timer      (javax.swing.Timer. 80 (reify java.awt.event.ActionListener
+                                                 (actionPerformed [_this _]
+                                                   (try
+                                                     (let [want? (boolean (:available? (mixer/availability)))]
+                                                       (if (not= want? (a9-shown?))
+                                                         (do (.setVisible a9-panel want?)
+                                                             (refresh!))
+                                                         (when want? (.repaint a9-panel))))
+                                                     (catch Throwable t
+                                                       (timbre/debug t "Problem updating A9 panel"))))))
           zoom-key      (keyword (gensym "player-status-"))
           dev-listener  (reify DeviceAnnouncementListener  ; Update the grid contents as players come and go
                           (deviceFound [_this _]
                             (seesaw/invoke-later (refresh!)))
                           (deviceLost [_this _]
                             (seesaw/invoke-later (refresh!))))
-          stop-listener (reify LifecycleListener
-                          (started [_this _sender])  ; Nothing for us to do, we exited as soon a stop happened anyway.
-                          (stopped [_this _sender]  ; Close our window if VirtualCdj gets shut down (we went offline).
-                            (seesaw/invoke-later
-                             (.dispatchEvent root (WindowEvent. root WindowEvent/WINDOW_CLOSING)))))]
+          stop-listener (reify LifecycleListener  ; Stay open while offline, and show players again when back.
+                          (started [_this _sender])  ; We rebuild once fully online, see the state watch below.
+                          (stopped [_this _sender]
+                            (seesaw/invoke-later (rebuild!))))]
       (.setMinimumSize root (Dimension. 320 160))
       (pack!)
       (.addDeviceAnnouncementListener device-finder dev-listener)
       (.addLifecycleListener virtual-cdj stop-listener)
+      ;; Build player cells only once we are fully online (the finders are already running then,
+      ;; so building cells does not start anything on the Swing thread).
+      (add-watch connection/state state-key (fn [_ _ old new]
+                                              (when (not= old new)
+                                                (seesaw/invoke-later
+                                                 (if (or (= new :online) (= old :online))
+                                                   (rebuild!)
+                                                   (refresh!))))))
       ;; Changing the interface zoom returns the window to its natural size at the new zoom,
       ;; unless it is maximized, in which case the cells keep filling it.
       (ui-scale/add-zoom-listener zoom-key (fn [_]
@@ -1075,19 +1285,21 @@
       (seesaw/listen root :window-closed (fn [_]
                                            (when-let [chan (:chan @state)] (>!! chan :done))
                                            (.stop resize-timer)
+                                           (.stop a9-timer)
                                            (ui-scale/remove-zoom-listener zoom-key)
                                            (reset! player-window nil)
                                            (.removeDeviceAnnouncementListener device-finder dev-listener)
                                            (.removeLifecycleListener virtual-cdj stop-listener)
+                                           (remove-watch connection/state state-key)
                                            (doseq [^JFrame detail (vals @waveform-windows)]
                                              (.dispose detail))))
-      (seesaw/listen root :component-moved (fn [_] (util/save-window-position root :player-status true)))
+      (ui-scale/remember-window root :player-status false)  ; Remember the display, and whether maximized.
       (seesaw/listen root :component-resized (fn [_] (.restart resize-timer)))
       (.addWindowStateListener root (reify java.awt.event.WindowStateListener
                                       (windowStateChanged [_this _] (.restart resize-timer))))
       (.setResizable root true)
-      (reset! player-window root)
-      (when-not (.isRunning virtual-cdj) (.stopped stop-listener virtual-cdj)))  ; In case we went offline during setup.
+      (.start a9-timer)
+      (reset! player-window root))
     (catch Exception e
       (timbre/error e "Problem creating Player Status window."))))
 

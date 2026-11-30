@@ -1,0 +1,100 @@
+= Mixer Bridge on OpenWrt
+include::partial$PagePreamble.adoc[]
+
+Plug the DJM-A9 into an OpenWrt router and the app reads the mixer over the network, with no USB cable to the laptop.
+A small bridge on the router does the work.
+The app installs it for you, once.
+
+[#requirements]
+== What You Need
+
+* A router running OpenWrt 22.03 or newer, with a USB port.
+* The router's admin password, the one you use in its web page (LuCI). The user is `root`.
+* SSH turned on in the router. It is on by default in OpenWrt.
+* The router connected to the Internet the first time only, to download three small packages (about 1 MB).
+* The laptop on the router's network.
+
+[#setup]
+== Set Up, Once
+
+. Plug the A9's USB port into the router's USB port and turn the mixer on.
+. In the app, open menu:Network[Mixer] and press btn:[Set Up Router...].
+. Check the router address. The app fills in `192.168.1.1`, the OpenWrt default, or the address of a bridge it already hears.
+. Type the router's password and press btn:[Install / Update].
+
+The window shows each step.
+When it says "The app hears the bridge at ...", setup is finished.
+
+The app saves the router address and user.
+It does not save the password, since you don't need it again.
+
+[#daily-use]
+== Every Day After That
+
+Nothing to do.
+Turn on the router and the mixer, start the app, and the Mixer window shows the A9.
+
+* The bridge starts by itself when the router boots.
+* It reconnects by itself when you unplug and replug the mixer.
+* It sends to every computer on the router's network, so the laptop's address can change.
+* The status line in the Mixer window shows the router's address, for example "MIDI info from router 192.168.1.1".
+
+[#changes]
+== Changing Something
+
+Changed the OSC port in the Mixer window:: Press btn:[Set Up Router...] and btn:[Install / Update] again, so the router sends to the new port.
+
+New version of the app:: Same: press btn:[Install / Update] to copy the latest bridge.
+
+Removing it:: Press btn:[Remove from Router]. The packages stay installed. Nothing else on the router changes.
+
+[#troubleshooting]
+== Troubleshooting
+
+"Wrong password":: Use the password from the router's web page. On a brand-new OpenWrt router with no password set, leave the field empty.
+
+"No answer from that address":: Check the address on the router's label or in the laptop's network settings (the "router" or "gateway" address), and that the laptop is on the router's network.
+
+"The router refused SSH":: In the router's web page, open System > Administration > SSH Access, and turn on Dropbear on the LAN interface.
+
+"The router could not download its packages":: Connect the router's WAN port to the Internet, then press btn:[Install / Update] again. This is needed only once.
+
+"The router sees the mixer without a MIDI port":: This router's kernel does not support the A9's MIDI. Plug the A9 into the laptop instead.
+
+"No data reaches this computer yet":: Allow the app in the macOS firewall: System Settings > Network > Firewall > Options. Check the laptop is on the router's network, not on Wi-Fi from another router.
+
+[#manual]
+== Installing by Hand
+
+Use this only if the app can't reach the router over SSH.
+The bridge files are in the app's source, in `resources/bridge/openwrt`.
+
+[source,sh]
+----
+# On the router:
+opkg update && opkg install kmod-usb-audio lua luaposix   # OpenWrt 25+: apk update && apk add ...
+
+# On the laptop, in resources/bridge/openwrt:
+scp -O djm-osc-bridge.lua    root@192.168.1.1:/usr/bin/djm-osc-bridge.lua
+scp -O djm-osc-bridge.init   root@192.168.1.1:/etc/init.d/djm-osc-bridge
+scp -O djm-osc-bridge.config root@192.168.1.1:/etc/config/djm-osc-bridge
+
+# On the router:
+chmod +x /usr/bin/djm-osc-bridge.lua /etc/init.d/djm-osc-bridge
+/etc/init.d/djm-osc-bridge enable
+/etc/init.d/djm-osc-bridge start
+----
+
+To test, run `lua /usr/bin/djm-osc-bridge.lua auto 9100 -v` and move a fader. Each move prints a line.
+The log is in `logread -e djm-osc-bridge`.
+
+[#osc-messages]
+== OSC Messages
+
+Other software on the network can listen to the same messages, for example TouchDesigner or a lighting desk.
+All arguments are integers except the status strings.
+
+`/djm/cc` _channel_ _controller_ _value_:: A knob or fader moved. Channel 1 to 16, controller and value 0 to 127.
+`/djm/note` _channel_ _note_ _velocity_:: A button. Release sends velocity 0.
+`/djm/status` _state_ _device_:: Sent once a second. State is `ok` or `no-device`.
+The app treats the bridge as gone after 3.5 seconds without one.

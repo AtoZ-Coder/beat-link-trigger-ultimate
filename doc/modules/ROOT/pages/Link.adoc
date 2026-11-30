@@ -28,7 +28,7 @@ To put things back the way they were, either change the `false` to `true` in the
 As long as you are running Beat Link Trigger on one of the common operating systems and processor architectures that are supported by https://github.com/Deep-Symmetry/lib-carabiner#lib-carabiner[lib-carabiner], there is nothing else you need to install or run, and a built-in copy of Carabiner will be started when you need it.
 If you are on a different platform, you will need to build, install and run https://github.com/Deep-Symmetry/carabiner#carabiner[Carabiner] on your own.
 
-With either approach, Beat Link Trigger can tie into an https://www.ableton.com/en/link/[Ableton Link] session, so you can synchronize programs like Ableton Live, Traktor, and an increasing collection of others (as well as more and more hardware), to the tempo and beat grid established by the players being watched by your shows and triggers.
+With either approach, Beat Link Trigger can tie into an https://www.ableton.com/en/link/[Ableton Link] session, so you can synchronize programs like Ableton Live, Traktor, and an increasing collection of others (as well as more and more hardware), to the tempo and beat grid established by the players being watched by your triggers.
 
 To work with Carabiner and Link, bring up the Carabiner Connection window by choosing `Ableton Link: Carabiner Connection` in the`Network` menu:
 
@@ -58,7 +58,7 @@ The current tempo of the Link session is shown, as well as the number of other L
 [#syncing-triggers]
 == Syncing with Triggers
 
-IMPORTANT: Although in the past Triggers were the only way that you could synchronize an Ableton Link session, newer Sync modes like <<passive-sync,Passive>> and <<full-sync,Full>> are much simpler to use, don't require you to set up any Triggers, and solve most common synchronization needs.
+IMPORTANT: Although in the past Triggers were the only way that you could synchronize an Ableton Link session, <<passive-sync,Passive>> Sync Mode is much simpler to use, don't require you to set up any Triggers, and solve most common synchronization needs.
 I would suggest investigating those first, and coming back to explore using Triggers only if you have very specific reasons to.
 
 In order to allow triggers to influence the Link session, configure a trigger to send to Link by choosing menu:Message[Link] in the trigger itself:
@@ -123,7 +123,7 @@ At this point the Link session will follow the master Pioneer player, until you 
 
 [TIP]
 ====
-If you are using Passive or <<full-sync,Full>> Sync Mode, and would still like a trigger or a cue in a show to control the Ableton Link transport (playing/stopped) state, you can do it by calling functions in your trigger or cue expressions.
+If you are using Passive Sync Mode, and would still like a trigger to control the Ableton Link transport (playing/stopped) state, you can do it by calling functions in your trigger expressions.
 Use `(beat-carabiner/start-transport)` to start it playing, and `(beat-carabiner/stop-transport)` to stop it.
 
 You do need to make sure Carabiner is connected before calling either of these functions, though. This will do the trick:
@@ -156,7 +156,6 @@ If the `Sync` checkbox is checked, it shows an active Sync state:
 The `Sync` checkbox works for the Link session in the same way the device `Sync` checkboxes in the bottom section do for Pioneer devices, as described in the <<sync-control,Sync Control>> section below.
 This Sync Mode is called `Passive` because Ableton Link can only follow the Pioneer players, it can never control their tempo or beat grid.
 That is why the `Master` radio button in the Ableton Link session remains disabled.
-To enable that, you need to take the Sync Mode all the way up to `Full`, which is our next topic.
 
 [#full-sync]
 == Full Sync Mode (removed)
@@ -243,14 +242,12 @@ Once the window has been created, you also need to connect to the Carabiner daem
 ----
 
 Once connected to Carabiner, you can choose a sync mode by calling `sync-mode`. With no arguments, it will return the current mode.
-To set a mode, pass a keyword argument with the value `:off`, `:trigger`, `:passive` or `:full`, which will turn Carabiner sync off, or set it to <<syncing-triggers,Triggers>>, <<passive-sync,Passive>>, or <<full-sync,Full>> mode.
+To set a mode, pass a keyword argument with the value `:off`, `:trigger`, or `:passive`, which will turn Carabiner sync off, or set it to <<syncing-triggers,Triggers>> or <<passive-sync,Passive>> mode.
 
 [source,clojure,opts=novalidate]
 ----
-(carabiner/sync-mode :full)
+(carabiner/sync-mode :passive)
 ----
-
-NOTE: You need to be in Full sync mode to be able to control the tempo of the Pioneer network based on the Ableton Link session tempo, and Beat Link Trigger needs to be using a standard player number in order to enter Full sync mode.
 
 When sync between Ableton Link and the DJ Link network is enabled, it can be performed at either the level of individual beats, or of entire bars (measures).
 The function `align-bars` can check or control this setting.
@@ -273,26 +270,6 @@ With no arguments, it returns the current sync state. Passing a `true` argument 
 
 Passing a `false` argument frees Ableton Link to manage its tempo separately.
 
-[#appoint-ableton-master]
-If Carabiner is in Full sync mode, you can also have the Ableton Link session tempo act as the Tempo Master for the Pioneer network.
-To activate that, call `appoint-ableton-master`:
-
-[source,clojure,opts=novalidate]
-----
-(carabiner/appoint-ableton-master)
-----
-
-There are no arguments to this function.
-If you want to check whether the Ableton Link session is currently the Tempo Master, you call:
-
-[source,clojure,opts=novalidate]
-----
-(carabiner/master-ableton)
-----
-
-This will return `true` if the DJ Link network is currently seeing the Ableton Link session as the Tempo Master, and `false` otherwise.
-
-
 [[ignoring-track-bpm]]
 == Ignoring Track BPM
 
@@ -306,10 +283,10 @@ To do this, use the Global Setup Expression to assign a value to the `:use-fixed
 ----
 
 Once you have done that, Beat Link Trigger will pretend that whatever track is playing has a native tempo of 120 beats per minute (or whatever value you have chosen).
-If the DJ plays it at a pitch of +5%, Beat Link Trigger will sync the Link session (or MIDI clock, which also supports this setting) to 126 BPM (which is 5% more than 120), regardless of the actual tempo of the track.
+If the DJ plays it at a pitch of +5%, Beat Link Trigger will sync the Link session to 126 BPM (which is 5% more than 120), regardless of the actual tempo of the track.
 
-NOTE: This fixed Sync BPM override works only for Trigger-driven sync, and works for triggers configured to use either Link or MIDI Clock.
-It has no effect when you are using the Carabiner window in Passive or Full Sync mode to bridge the Ableton Link session to the Pioneer network.
+NOTE: This fixed Sync BPM override works only for Trigger-driven sync, with triggers configured to use Link.
+It has no effect when you are using the Carabiner window in Passive Sync mode to bridge the Ableton Link session to the Pioneer network.
 
 Don’t forget you have done this, or you will wonder why your sync is not working properly when you are trying to sync with tracks and systems that are properly beat gridded and tempo analyzed!
 To get back to normal, either remove the above line from your Global Setup Expression and quit and restart Beat Link Trigger, or edit the expression and replace that line with the following one, which undoes the setting immediately:

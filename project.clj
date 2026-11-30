@@ -18,6 +18,7 @@
                  [com.fifesoft/rstaui "3.3.2"]
                  [com.fifesoft/rsyntaxtextarea "3.6.0"]
                  [com.formdev/flatlaf "3.7.2"]
+                 [com.github.mwiede/jsch "2.28.8"]
                  [com.fzakaria/slf4j-timbre "0.4.1"]
                  [com.github.Dansoftowner/jSystemThemeDetector "3.9.1"]
                  [com.github.jiconfont/jiconfont-font_awesome "4.7.0.1"]

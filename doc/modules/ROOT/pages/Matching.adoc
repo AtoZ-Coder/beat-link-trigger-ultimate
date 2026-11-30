@@ -7,8 +7,7 @@ You can use this information to automatically write out a playlist during a perf
 In earlier releases of Beat Link Trigger, automatically matching tracks was not nearly so easy or reliable, and required more tricky and elaborate efforts.
 This section describes them, for historical reference, and in case you want to understand more about what BLT is doing for you automatically.
 
-TIP: Rather than using the low-level approaches described in this section, you will almost always want to use the new, convenient xref:Shows.adoc[Show interface] introduced in version 0.5.
-It gives you an incredibly powerful graphical interface for matching tracks and defining cues on beat ranges within those tracks.
+These approaches are the way to make a trigger respond to particular tracks, or to particular beat ranges within them.
 
 
 == Manual Track Matching

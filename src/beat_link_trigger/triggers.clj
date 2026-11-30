@@ -2,6 +2,7 @@
   "Implements the main window, displaying a list of triggers that send
   events in response to changes in CDJ states."
   (:require [beat-link-trigger.carabiner :as carabiner]
+            [beat-link-trigger.palette :as palette]
             [beat-link-trigger.connection :as connection]
             [beat-link-trigger.editors :as editors]
             [beat-link-trigger.expressions :as expressions]
@@ -10,7 +11,9 @@
             [beat-link-trigger.logs :as logs]
             [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.menus :as menus]
+            [beat-link-trigger.mixer-window :as mixer-window]
             [beat-link-trigger.mtc-window :as mtc-window]
+            [beat-link-trigger.network-log :as network-log]
             [beat-link-trigger.nrepl :as nrepl]
             [beat-link-trigger.players :as players]
             [beat-link-trigger.playlist-writer :as writer]
@@ -410,7 +413,7 @@
           track-description       (:track-description @(:locals @(seesaw/user-data trigger)))
           metadata-summary        (:metadata-summary @(:locals @(seesaw/user-data trigger)))]
       (if (nil? selection)
-        (do (seesaw/config! status-label :foreground "red")
+        (do (seesaw/config! status-label :foreground palette/red)
             (seesaw/value! status-label "No Player selected.")
             (update-player-state trigger false false nil))
         (let [device-number (int (.number selection))
@@ -420,11 +423,11 @@
             (if (instance? CdjStatus status)
               (do (seesaw/config! status-label :foreground (:valid-status-color @theme-colors))
                   (seesaw/value! status-label (build-status-label status track-description metadata-summary)))
-              (do (seesaw/config! status-label :foreground "red")
+              (do (seesaw/config! status-label :foreground palette/red)
                   (seesaw/value! status-label (cond (some? status)       "Non-Player status received."
                                                     (not (util/online?)) "Offline."
                                                     :else                "No status received."))))
-            (do (seesaw/config! status-label :foreground "red")
+            (do (seesaw/config! status-label :foreground palette/red)
                 (seesaw/value! status-label (if (util/online?) "Player not found." "Offline."))
                 (update-player-state trigger false false nil))))))
     (catch Exception e
@@ -447,7 +450,7 @@
             (seesaw/value! enabled-label "Enabled:")
             (seesaw/config! enabled :visible? true)
             (seesaw/config! state :visible? true))
-        (do (seesaw/config! enabled-label :foreground "red")
+        (do (seesaw/config! enabled-label :foreground palette/red)
             (seesaw/value! enabled-label "Set OSC host:port and /address.")
             (seesaw/config! enabled :visible? false)
             (seesaw/config! state :visible? false))))
@@ -489,7 +492,7 @@
   ([]
    (adjust-triggers (prefs/dark-mode?)))
   ([dark?]
-   (swap! theme-colors assoc :valid-status-color (if dark? Color/CYAN Color/BLUE))
+   (swap! theme-colors assoc :valid-status-color (if dark? palette/light-blue palette/blue))
    (when (seq (get-triggers))
      (loop [triggers       (get-triggers)
             trigger-index  1
@@ -550,15 +553,15 @@
 
     (if (:tripped state)
       (do  ; Draw the inner filled circle showing the trigger is tripped
-        (.setPaint g Color/green)
+        (.setPaint g palette/green)
         (.fill g (java.awt.geom.Ellipse2D$Double. 4.0 4.0 (- w 8.0) (- h 8.0))))
       (when (:playing state)  ; Draw the inner gray circle showing it would trip if it were not disabled
-        (.setPaint g Color/lightGray)
+        (.setPaint g palette/muted)
         (.fill g (java.awt.geom.Ellipse2D$Double. 4.0 4.0 (- w 8.0) (- h 8.0)))))
 
     ;; Draw the outer circle that reflects the enabled state
     (.setStroke g (java.awt.BasicStroke. 2.0))
-    (.setPaint g (if enabled? Color/green Color/red))
+    (.setPaint g (if enabled? palette/green palette/red))
     (.draw g outline)
     (when-not enabled?
       (.clip g outline)
@@ -700,11 +703,11 @@
 
 (defn- simulate-enabled?
   "Checks whether the specified event type can be simulated for the
-  given trigger (its message is Note or CC, or there is a non-empty
+  given trigger (its message is OSC, or there is a non-empty
   expression body)."
   [trigger event]
   (let [message (get-in @(seesaw/user-data trigger) [:value :message])]
-    (or (#{"Note" "CC"} message) (not (missing-expression? trigger event)))))
+    (or (= "OSC" message) (not (missing-expression? trigger event)))))
 
 (defn- create-trigger-row
   "Create a row for watching a player in the trigger window.
@@ -1168,9 +1171,12 @@
   background as soon as a device reappears. All windows stay open."}
   device-listener
   (reify DeviceAnnouncementListener
-    (deviceFound [_this _announcement]
+    (deviceFound [_this announcement]
+      (timbre/info "Heard" (network-log/describe-device announcement (network-log/local-addresses)))
       (rebuild-all-device-status))
-    (deviceLost [_this _announcement]
+    (deviceLost [_this announcement]
+      (timbre/info "Lost" (.getDeviceName announcement) "#" (.getDeviceNumber announcement)
+                   "at" (.getHostAddress (.getAddress announcement)))
       (rebuild-all-device-status)
       (when (and (util/online?) (empty? (.getCurrentDevices device-finder)))
         ;; We are online but lost the last DJ Link device. Reconnect in the background.
@@ -1296,10 +1302,8 @@
   feedback if the current environment is not appropriate, or even not
   ideal. A Seesaw event handler, but we ignore the event argument."
   [_]
-  (if (.isRunning virtual-cdj)
-    (players/show-window @trigger-frame expression-globals)
-    (seesaw/alert "Must be Online to show Player Status window."
-                  :title "Beat Link Trigger is Offline" :type :error)))
+  ;; The window stays open while players are offline, showing that we are looking for them.
+  (players/show-window @trigger-frame expression-globals))
 
 (defonce ^{:private true
            :doc "The menu action which opens the Player Status window."}
@@ -1307,7 +1311,21 @@
   (delay (seesaw/action :handler show-player-status-handler
                         :name "Show Player Status"
                         :key "menu P"
-                        :enabled? false)))
+                        :enabled? true)))
+
+(defonce ^{:private true
+           :doc "The menu action which opens the Network Activity window."}
+  network-activity-action
+  (delay (seesaw/action :handler (fn [_] (network-log/show-window @trigger-frame))
+                        :name "Network Activity"
+                        :key "menu shift L"
+                        :tip "Live view of network ports, players heard, and the network log.")))
+
+(defn player-status-on-launch?
+  "Checks whether the Player Status window should open when the app
+  starts. On unless the user turned it off."
+  []
+  (get (prefs/get-preferences) :player-status-on-launch? true))
 
 (defn show-player-status
   "Try to show the player status window, giving the user appropriate
@@ -1462,6 +1480,8 @@
         online-item      (seesaw/checkbox-menu-item :text (online-menu-name) :id :online :selected? (util/online?))
         real-item        (seesaw/checkbox-menu-item :text "Use Real Player Number?" :id :send-status
                                                     :selected? (real-player?))
+        launch-item      (seesaw/checkbox-menu-item :text "Open Player Status at Launch"
+                                                    :selected? (player-status-on-launch?))
         bg               (seesaw/button-group)
         track-submenu    (seesaw/menu :text "Default Track Description"
                                       :items [(seesaw/radio-menu-item :text "recordbox id [player:slot]" :id :track-id
@@ -1478,6 +1498,10 @@
                        (if (= (.getStateChange e) java.awt.event.ItemEvent/SELECTED)
                          (go-online)
                          (go-offline-by-user)))))
+    (seesaw/listen launch-item :action
+                   (fn [_]
+                     (prefs/put-preferences (assoc (prefs/get-preferences) :player-status-on-launch?
+                                                   (seesaw/value launch-item)))))
     (seesaw/listen real-item :item-state-changed
                    (fn [^java.awt.event.ItemEvent e]
                      (swap! trigger-prefs assoc :send-status? (= (.getStateChange e)
@@ -1504,10 +1528,13 @@
                                          :items [online-item real-item
                                                  (seesaw/separator)
                                                  @open-simulator-item
-                                                 @player-status-action
+                                                 @player-status-action launch-item
+                                                 @network-activity-action
                                                  (seesaw/separator)
                                                  (seesaw/action :handler (fn [_] (mtc-window/show-window))
                                                                 :name "MIDI Timecode Output")
+                                                 (seesaw/action :handler (fn [_] (mixer-window/show-window))
+                                                                :name "Mixer")
                                                  @carabiner-action @overlay-server-action @nrepl-action]
                                          :id :network-menu)
                             (ui-scale/build-view-menu)
@@ -1562,7 +1589,7 @@
          (when conn-label
            (seesaw/config! conn-label
                            :text (or conn-text "")
-                           :foreground (if (= :reconnecting conn-state) Color/ORANGE Color/GRAY)
+                           :foreground (if (= :reconnecting conn-state) palette/amber palette/muted)
                            :tip (when (= :reconnecting conn-state)
                                   (str "<html>Network interfaces found:<br>"
                                        (clojure.string/join "<br>" (help/list-network-interfaces))))
@@ -1579,7 +1606,7 @@
   "Creates the status bar shown at the top of the Triggers window."
   []
   (let [conn-label  (seesaw/label :id :connection-status :visible? false)
-        problem-btn (seesaw/button :id :problems :visible? false :foreground Color/RED
+        problem-btn (seesaw/button :id :problems :visible? false :foreground palette/red
                                    :listen [:action (fn [_]
                                                       (problems/clear!)
                                                       (try
@@ -1598,8 +1625,9 @@
   "Create and show the trigger window."
   []
   (try
-    (let [root           (seesaw/frame :title "Beat Link Triggers" :on-close :nothing
+    (let [root           (seesaw/frame :title "Beat Link Trigger Ultimate" :on-close :nothing
                                        :menubar (build-trigger-menubar))
+          _              (util/set-window-icon! root)
           triggers       (seesaw/vertical-panel :id :triggers)
           scroller       (seesaw/scrollable triggers)
           panel          (seesaw/border-panel :north (build-status-bar) :center scroller
@@ -1646,8 +1674,7 @@
   []
   (seesaw/invoke-soon
    (try
-     (seesaw/config! [@playlist-writer-action @player-status-action]
-                     :enabled? (util/online?))
+     (seesaw/config! @playlist-writer-action :enabled? (util/online?))
      (.setText (online-menu-item) (online-menu-name))
      (if (util/online?)
        (seesaw/hide! @open-simulator-item)
@@ -1732,7 +1759,7 @@
       (do
         ;; Open the trigger window
         (swap! theme-colors assoc :valid-status-color
-               (if (prefs/dark-mode?) Color/CYAN Color/BLUE))
+               (if (prefs/dark-mode?) palette/light-blue palette/blue))
         (create-trigger-window)
 
         ;; Be able to react to players coming and going
@@ -1787,7 +1814,14 @@
   []
   (.setUseStandardPlayerNumber virtual-cdj (real-player?))
   (if-not (.start virtual-cdj)
-    (do (timbre/warn "Unable to start VirtualCdj, will retry.") false)
+    (let [addresses (network-log/local-addresses)
+          devices   (try (seq (.getCurrentDevices device-finder)) (catch Exception _ nil))]
+      (timbre/warn "Heard DJ Link traffic but could not start talking to players, will retry."
+                   (if devices
+                     (str "Devices heard: " (clojure.string/join "; " (map #(network-log/describe-device % addresses)
+                                                                          devices)))
+                     "No devices heard any more."))
+      false)
     (do
       (timbre/info "Went online, using player number" (.getDeviceNumber virtual-cdj)
                    "and Opus Quad compatibility mode is" (.inOpusQuadCompatibilityMode virtual-cdj))
@@ -1814,13 +1848,19 @@
   reports whether any DJ Link devices are visible. A failure to start
   the finder is recorded once, not on every poll."
   []
-  (let [warned? (atom false)]
+  (let [warned?     (atom false)
+        last-report (atom 0)]
     (fn []
       (try
         (when-not (.isRunning device-finder)
           (.start device-finder))
         (reset! warned? false)
-        (boolean (seq (.getCurrentDevices device-finder)))
+        (let [present? (boolean (seq (.getCurrentDevices device-finder)))
+              now      (System/currentTimeMillis)]
+          (when (and (not present?) (> (- now @last-report) 10000))  ; Say what we are doing, every 10 seconds.
+            (reset! last-report now)
+            (network-log/log-network-summary))
+          present?)
         (catch Throwable t
           (when (compare-and-set! warned? false true)
             (problems/record! (str "Unable to search for DJ Link devices. Is rekordbox or another DJ Link "

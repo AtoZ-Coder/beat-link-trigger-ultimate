@@ -1,0 +1,85 @@
+= The Mixer Window
+include::partial$PagePreamble.adoc[]
+
+The Mixer window shows live channel strips for a Pioneer DJM-A9: fader, trim, HI, MID, LOW and color knobs, the crossfader and the master level.
+It also shows which channels the mixer reports as on air over Pro DJ Link.
+
+Mixer data is optional.
+Without an A9, the app works as usual and the window says "MIDI info not available".
+On-air flags from the network still show, one wide bar per channel.
+
+[#opening]
+== Opening the Window
+
+Choose menu:Network[Mixer] in the Triggers window.
+The window can be resized and maximized.
+Closing it does not stop reading the mixer.
+
+[#where-data-comes-from]
+TIP: While mixer data arrives, a mixer-shaped xref:Players.adoc#a9-panel[A9 panel] also appears on the right of the Player Status window, so you can watch the decks and the mixer on one screen.
+
+== Where the Data Comes From
+
+[cols="2,1,1"]
+|===
+|Data |Pro DJ Link network |A9 USB MIDI
+
+|Channels on air |Yes |No
+|Mixer BPM, tempo master |Yes |No
+|Channel faders, crossfader, master |No |Yes
+|Trim, HI, MID, LOW, color knobs |No |Yes
+|Audio level meters |No |No
+|Track title |No, it comes from the players |No
+|===
+
+The app reads the A9's MIDI in one of two ways:
+
+USB to this computer:: Plug the A9's USB port into the computer.
+No driver is needed on macOS.
+The app finds a MIDI input named DJM within two seconds and starts reading.
+Unplug it and the window goes back to "MIDI info not available".
+
+USB to a router:: Plug the A9 into an OpenWrt router.
+A small bridge on the router sends the MIDI to the app over the network, so the computer needs no USB cable to the mixer.
+The app installs the bridge for you with btn:[Set Up Router...]. See xref:MixerBridge.adoc[].
+
+[#mixer-settings]
+== Settings on the Mixer
+
+On the A9, open My Settings > MIDI:
+
+* Set Button Type to *Toggle*.
+* Note the MIDI channel. Pick the same channel in the Mixer window, or leave it on Any.
+
+[#window-settings]
+== Settings in the Window
+
+Read A9 over USB:: Looks for a MIDI input named DJM and opens it when it appears.
+
+Listen for router bridge on OSC port:: Receives data from the router bridge. The default port is 9100.
+
+Set Up Router...:: Installs, updates or removes the bridge on an OpenWrt router. See xref:MixerBridge.adoc[].
+
+MIDI channel:: Only reads messages on this channel. Any reads every channel.
+
+Settings are saved and restored when the app starts.
+
+[#reading]
+== Reading the Strips
+
+Status line:: Green when MIDI data arrives, with its source. Grey "MIDI info not available" when there is none.
+
+ON AIR / OFF:: The mixer's own on-air flag for that channel, from Pro DJ Link.
+Channel N comes from the player with number N.
+"no player" means that player is not on the network.
+
+Knob bars:: HI, MID, LOW and COLOR draw from the center, since 12 o'clock is neutral.
+
+FADER:: The channel fader position.
+
+AUDIBLE:: An estimate from the fader and crossfader positions.
+It drops to zero when the mixer says the channel is off air.
+It does not measure the music.
+
+NOTE: The mixer only sends a value when a control moves.
+After the app starts, each bar stays empty until you move that control once.

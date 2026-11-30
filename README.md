@@ -9,11 +9,12 @@ It is a fork of [Beat Link Trigger](https://github.com/Deep-Symmetry/beat-link-t
 
 ## What it does
 
-- **Monitors players.** The Player Status window opens at launch and shows one full-width row per player, stacked top to bottom: track, artist, time, remaining, tempo, pitch, on-air, sync and master on the left, smooth CDJ-3000 style waveforms across the rest. Rows share the window height, so 2, 4 or 6 players fill the screen.
+- **Monitors players.** The Player Status window opens at launch and shows one full-width row per player, stacked top to bottom. Each row has the full track title and artist across the top, a big tempo display with pitch and MASTER/SYNC badges, time played and remaining, and a CDJ-3000 style waveform with a fixed center needle, beat and bar lines, and smooth 60 fps scrolling. The mouse wheel zooms the waveform. Rows share the window height, so 2, 4 or 6 players fill the screen.
+- **Clear waveforms.** Three-band CDJ-3000 waveforms by default. RGB waveforms use blue, teal and white, so nothing competes with the red playhead.
 - **Works on a second screen.** **View > Move to Display** sends any window to an external display. Zoom, resize and maximize every window.
 - **Sends OSC from triggers.** Each trigger watches a player and sends `1` to an OSC `host:port` and `/address` when the player starts, and `0` when it stops. Clojure expressions can send anything else.
 - **Sends MIDI timecode.** MTC follows the active player or a chosen player, at 24, 25, or 30 fps, with a start hour.
-- **Shows DJM-A9 mixer data (optional).** **Network > Mixer** shows faders, trim, EQ, color, crossfader and master from an A9, over USB or from an OpenWrt router that bridges the mixer's USB MIDI to OSC. Without an A9 it says "MIDI info not available" and everything else keeps working. See [The Mixer Window](https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/blob/build/mac/doc/modules/ROOT/pages/Mixer.adoc) and [Mixer Bridge on OpenWrt](https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/blob/build/mac/doc/modules/ROOT/pages/MixerBridge.adoc).
+- **Shows DJM-A9 mixer data (optional).** **Network > Mixer** shows faders, trim, EQ, color, crossfader and master from an A9, over USB or through an OpenWrt router that bridges the mixer's USB MIDI to OSC. While A9 data arrives, a mixer-shaped panel also appears on the right of Player Status. **Set Up Router...** in the Mixer window installs the bridge on the router for you over SSH. Without an A9 it says "MIDI info not available" and everything else keeps working. See [The Mixer Window](doc/modules/ROOT/pages/Mixer.adoc) and the **[OpenWrt A9 bridge guide](doc/modules/ROOT/pages/MixerBridge.adoc)**.
 - **Diagnoses the network.** **Network > Network Activity** (Cmd+Shift+L) shows a live log of what the app sees on the DJ Link network, and checks player IP addresses you enter by hand.
 - **Syncs Ableton Link** through Carabiner, following the players.
 - **Feeds OBS overlays** and writes playlists of what played.
@@ -40,12 +41,16 @@ Triggers saved by the original app with MIDI messages load as OSC triggers. Set 
 3. Open **System Settings > Privacy & Security**, scroll down to the message about the installer, and click **Open Anyway**. Confirm, then run the installer.
    Terminal alternative: `xattr -d com.apple.quarantine ~/Downloads/Beat-Link-Trigger-Ultimate-*.pkg`
 4. Launch **Beat Link Trigger Ultimate** from Applications. Allow **Local Network** access when macOS asks, or the app cannot see your players.
-5. Later builds: **Help > Check for Updates** downloads and opens the newest installer.
+5. Later builds: **Help > Check for Updates** checks GitHub (only when you pick it), downloads the newest installer, verifies it, and opens it. **About** shows which build you have.
 
 To run from source instead, install Java 17 or newer and [Leiningen](https://leiningen.org), then run `lein run`.
 
 > [!CAUTION]
 > Don't run rekordbox on the same computer. Both compete for the same network ports.
+
+## DJM-A9 over OpenWrt
+
+To get A9 mixer data onto the show network without a computer next to the mixer, plug the A9's USB into an OpenWrt router. The app installs and updates the bridge on the router for you. Full steps, autostart and troubleshooting: **[Mixer Bridge on OpenWrt](doc/modules/ROOT/pages/MixerBridge.adoc)**.
 
 ## Network setup
 

@@ -50,6 +50,21 @@
   []
   (str (System/getProperty "os.name") " " (System/getProperty "os.version")))
 
+(def ^:private build-info-data
+  (delay (when-let [resource (clojure.java.io/resource "beat_link_trigger/build.edn")]
+           (try
+             (clojure.edn/read-string (slurp resource))
+             (catch Exception e
+               (timbre/warn e "Unable to read build information.")
+               nil)))))
+
+(defn get-build-info
+  "Returns `{:commit \"abc1234\" :built \"2026-11-28T23:06:56Z\"}` for
+  a packaged Mac build (the build workflow writes `build.edn`), or `nil`
+  when running from source or a hand-made build."
+  []
+  @build-info-data)
+
 (defn get-build-date
   "Returns the date this jar was built, if we are running from a jar."
   []
@@ -300,8 +315,8 @@
   (let [base-color (case [dark? (odd? trigger-index)]
                      [false false] "#ddd"
                      [false true]  "#eee"
-                     [true false]  "#333"
-                     [true true]   "#222")]
+                     [true false]  "#0B0F1C"
+                     [true true]   "#000000")]
     (if show-hue
       (let [luminance (-> base-color color/css color/luminance)
             color     (color/hsla (/ show-hue 360.0) 0.95 luminance)]
@@ -918,3 +933,40 @@
   []
   (println "Switching to the default initial namespace.")
   (in-ns 'beat-link-trigger.core))
+
+(def app-icon-images
+  "The app icon at several sizes, for window title bars, the taskbar
+  and the Dock. Loaded once. Returns an empty list if the images
+  cannot be read, so callers never fail over an icon."
+  (memoize
+   (fn []
+     (try
+       (doall (for [size [16 32 64 128 256 512]]
+                (javax.imageio.ImageIO/read (clojure.java.io/resource (str "images/AppIcon-" size ".png")))))
+       (catch Throwable t
+         (timbre/warn t "Unable to load app icon images")
+         [])))))
+
+(defn install-app-icon!
+  "Sets the Dock or taskbar icon when the platform supports it. Native
+  app bundles already have their icon, this matters when running from
+  the jar or from source. Never throws."
+  []
+  (try
+    (when-let [image (last (app-icon-images))]
+      (when (java.awt.Taskbar/isTaskbarSupported)
+        (let [taskbar (java.awt.Taskbar/getTaskbar)]
+          (when (.isSupported taskbar java.awt.Taskbar$Feature/ICON_IMAGE)
+            (.setIconImage taskbar image)))))
+    (catch Throwable t
+      (timbre/warn t "Unable to set the app icon"))))
+
+(defn set-window-icon!
+  "Gives a window the app icon in its title bar and task switcher.
+  Never throws."
+  [^java.awt.Window window]
+  (try
+    (when-let [images (seq (app-icon-images))]
+      (.setIconImages window ^java.util.List (vec images)))
+    (catch Throwable t
+      (timbre/warn t "Unable to set window icon"))))
