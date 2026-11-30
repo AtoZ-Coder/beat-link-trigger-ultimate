@@ -16,6 +16,8 @@ The window can be resized and maximized.
 Closing it does not stop reading the mixer.
 
 [#where-data-comes-from]
+TIP: While mixer data arrives, a mixer-shaped xref:Players.adoc#a9-panel[A9 panel] also appears on the right of the Player Status window, so you can watch the decks and the mixer on one screen.
+
 == Where the Data Comes From
 
 [cols="2,1,1"]

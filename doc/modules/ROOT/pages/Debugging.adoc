@@ -1,6 +1,19 @@
 = Debugging and Sharing
 include::partial$PagePreamble.adoc[]
 
+[#updates]
+== Checking for Updates
+
+menu:Help[Check for Updates...] is the only part of the app that uses the Internet, and only when you pick it.
+It looks for the newest Mac test build on GitHub and compares it with the build you are running (the About window shows your build commit).
+
+* If a newer build exists, it asks before downloading. The installer is downloaded completely and checked before it opens. Quit the app, then finish the install.
+* If you already have the newest build, it tells you so, with the build date. Changes made since then appear after the next Mac build.
+* Without an Internet connection it shows a short "No internet connection" message and nothing else happens.
+
+Each Mac build has its own version number (8.1.<build number>), so macOS Installer treats it as an upgrade.
+
+
 [#contact-channels]
 Beat Link Trigger Ultimate offers a few mechanisms to help you understand how your triggers are (or are not) working, and to save, restore, and share them.
 

@@ -1,7 +1,9 @@
 = The Player Status Window
 include::partial$PagePreamble.adoc[]
 
-Beat Link Trigger can take advantage of track metadata and related information from the players to provide you a rich view of what is happening right now on all the decks; to see this, choose menu:Network[Show Player Status] once you are online with a DJ Link network.
+Beat Link Trigger can take advantage of track metadata and related information from the players to provide you a rich view of what is happening right now on all the decks.
+The Player Status window opens when the app starts (uncheck menu:Network[Open Player Status at Launch] if you prefer), and you can reopen it with menu:Network[Show Player Status].
+While no players are on the network it shows "Players offline" and fills in by itself as soon as a player appears.
 
 image:PlayerStatus.png[Player Status Window,599,842]
 
@@ -57,6 +59,33 @@ If the DJ has assigned a label (text comment) to a memory point, loop, or hot cu
 For hot cues, both the letter identifying the hot cue, and the text comment (if any), will be drawn using the color assigned by the DJ.
 
 If you are using a compatible mixer, and it (and the players) are all configured to display their On-Air status, and the player numbers are properly configured to match the mixer channels that they are connected to, then you can use the "On-Air" indication above the player number as an additional hint about when you need to pay attention to it.
+
+[#row-layout]
+== Row Layout
+
+Each player row is built for reading at a glance from across the booth:
+
+* A header line spans the whole row with the player number, the full track title and the artist, so long titles are never cut off.
+* The tempo block leads the info column: a large BPM, the pitch, and MASTER or SYNC badges. Time played and time remaining sit side by side below it.
+* The scrolling waveform fills the rest of the row, with the full-track overview strip underneath.
+
+[#center-needle]
+=== Center Needle and Smooth Scrolling
+
+The play position is a fixed needle in the center of the scrolling waveform, and the track flows under it, like on a CDJ-3000.
+Beat lines are drawn over the waveform, with bar lines brighter and wider and every fourth bar brightest, so phrases are easy to count.
+
+The waveform scrolls smoothly at 60 frames per second while a track plays.
+The app runs its own steady clock at the player's pitch and eases toward the reported position, instead of jumping each time a status packet arrives.
+Cues, loops and beat lines move with the waveform.
+
+Turn the mouse wheel over the scrolling waveform to zoom it in or out.
+
+[#a9-panel]
+=== DJM-A9 Panel
+
+If DJM-A9 mixer data is arriving (see xref:Mixer.adoc[]), a panel in the shape of the mixer appears on the right of the Player Status window, showing faders, trims, EQ, color and Beat FX state, CUE buttons, the crossfader and master.
+It takes at most 42% of the width and hides again when the mixer data stops, giving the waveforms their width back.
 
 [#resizing]
 == Resizing, Maximizing, and Zooming
