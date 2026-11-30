@@ -2,8 +2,8 @@
   "Creates random beat and status objects for simulating expression
   calls, consistent with the simulated track when there is one."
   (:require [beat-link-trigger.util :as util])
-  (:import [org.deepsymmetry.beatlink Beat Util]
-           [org.deepsymmetry.beatlink.data BeatGrid TrackPositionUpdate]))
+  (:import [org.deepsymmetry.beatlink Beat]
+           [org.deepsymmetry.beatlink.data BeatGrid]))
 
 (defn- bpm-at-beat
   "Finds the actual track tempo at the specified beat, for use when
@@ -36,14 +36,6 @@
                                  :bpm           bpm}
                                 ;; TODO: Add next beats/bars information.
                                 options)))))
-
-(defn position-from-random-beat
-  "When simulating a beat-TPU tuple, creates the `TrackPositionUpdate`
-  consistent with the simulation context and chosen `Beat`."
-  [^Beat beat-object]
-  (let [{:keys [beat grid time]} util/*simulating*]
-    (TrackPositionUpdate. (System/nanoTime) time beat true true (Util/pitchToMultiplier (.getPitch beat-object))
-                          false grid)))
 
 (defn random-cdj-status
   "Creates a [`CdjStatus`

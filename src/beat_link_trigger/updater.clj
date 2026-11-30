@@ -35,13 +35,6 @@
 (defonce ^:private checking
   (atom false))
 
-(defn build-commit
-  "Returns the short git commit this app was built from, or `nil` when
-  running from source or a hand-made build (only the Mac build
-  workflow writes `build.edn`)."
-  []
-  (:commit (util/get-build-info)))
-
 (defn- day
   "Turns an ISO timestamp into just its date, for messages."
   [timestamp]

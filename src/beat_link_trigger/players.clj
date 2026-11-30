@@ -382,49 +382,6 @@
     " --.-"
     (String/format java.util.Locale/ROOT "%5.1f" (to-array [tempo]))))
 
-(defn- paint-tempo
-  "Draws tempo information for a player. Arguments are player number,
-  the component being drawn, and the graphics context in which drawing
-  is taking place."
-  [n _ ^Graphics2D g]
-  (when-let [[pitch tempo master synced bpm-only] (tempo-values n)]
-    (let [abs-pitch       (Math/abs (double pitch))]
-      (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
-      (.setPaint g palette/text)
-      (.setFont g (util/get-display-font :teko Font/PLAIN 16))
-      (.drawString g "Tempo" (int 4) (int 16))
-      (.setFont g (util/get-display-font :teko Font/BOLD 20))
-      (.drawString g (if (< abs-pitch 0.025) " " (if (neg? pitch) "-" "+")) (int 2) (int 38))
-      (.setFont g (util/get-display-font :segment Font/PLAIN 16))
-      (.drawString g (clojure.string/replace (format-pitch abs-pitch) " " "!") (int 4) (int 40))
-      (.setFont g (util/get-display-font :teko Font/PLAIN 14))
-      (.drawString g "%" (int 56) (int 40)))
-    (when synced
-      (when bpm-only (.setPaint g palette/amber))
-      (let [frame (java.awt.geom.RoundRectangle2D$Double. 40.0 4.0 24.0 15.0 4.0 4.0)]
-        (.fill g frame)
-        (.setPaint g Color/BLACK)
-        (.setFont g (util/get-display-font :teko Font/PLAIN (if bpm-only 15 14)))
-        (.drawString g (if bpm-only "BPM" "SYNC") (int 42) (int 16))))
-    (.setPaint g (if master palette/amber palette/text))
-    (let [frame        (java.awt.geom.RoundRectangle2D$Double. 68.0 1.0 50.0 38.0 8.0 8.0)
-          clip         (.getClip g)
-          tempo-string (clojure.string/replace (format-tempo tempo) " " "!")]
-      (.draw g frame)
-      (.setFont g (util/get-display-font :teko Font/PLAIN 14))
-      (if master
-        (do (.setClip g frame)
-            (.fill g (java.awt.geom.Rectangle2D$Double. 68.0 27.0 50.0 13.0))
-            (.setColor g (Color/BLACK))
-            (.drawString g "MASTER" (int 77) (int 38))
-            (.setClip g clip))
-        (.drawString g "BPM" (int 97) (int 36)))
-      (.setFont g (util/get-display-font :segment Font/PLAIN 16))
-      (.setColor g (if master palette/amber palette/text))
-      (.drawString g (subs tempo-string 0 4) (int 68) (int 22))
-      (.setFont g (util/get-display-font :segment Font/PLAIN 12))
-      (.drawString g (subs tempo-string 4) (int 107) (int 22)))))
-
 (defn- paint-big-tempo
   "Draws the dominant tempo display for a player row: the effective BPM
   in large digits (amber when this player is tempo master), the pitch

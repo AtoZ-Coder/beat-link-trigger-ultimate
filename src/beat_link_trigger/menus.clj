@@ -20,13 +20,6 @@
       clojure.string/lower-case
       (clojure.string/includes? "mac")))
 
-(defn on-windows?
-  "Do we seem to be running on Windows?"
-  []
-  (-> (System/getProperty "os.name")
-      clojure.string/lower-case
-      (clojure.string/includes? "windows")))
-
 (defn on-java-8?
   "Are we (incredibly) still stuck back on Java 8?"
   []
@@ -143,14 +136,6 @@
                                 "&body=" (url/url-encode body)))]
     (.. Desktop getDesktop (mail uri))))
 
-(def zulip-chat-url
-  "Where people discuss Beat Link Trigger."
-  "https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger")
-
-(def project-home-url
-  "The GitHub front page for the project."
-  "https://github.com/Deep-Symmetry/beat-link-trigger")
-
 (def issues-url
   "The project Issues page on GitHub."
   "https://github.com/Deep-Symmetry/beat-link-trigger/issues")
@@ -196,19 +181,6 @@
                      (or text default-issue-description))]
        (compose-mail "Beat Link Trigger issue report" body))
      (clojure.java.browse/browse-url issues-url))))
-
-(defn send-greeting
-  "Puts together a template user greeting email and then
-  uses [[compose-mail]] to present it to the user for editing and
-  sending."
-  []
-  (compose-mail "Greetings from a Beat Link Trigger User"
-                (str "Hi, James!\r\n\r\n"
-                     "My name is: \r\n"
-                     "I live in: \r\n"
-                     "The cool things I am using (or plan to use) Beat Link Trigger for are: \r\n\r\n\r\n"
-                     "And, some less-fun but nerdy version information...\r\n"
-                     (version-block))))
 
 (defn build-help-menu
   "Creates the help menu, which will also include the actions which are

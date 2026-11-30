@@ -31,8 +31,11 @@
   [{:keys [host port]}]
   (let [k [host port]]
     (or (get @clients k)
-        (let [client ((requiring-resolve 'overtone.osc/osc-client) host port)]
-          (get (swap! clients (fn [m] (if (contains? m k) m (assoc m k client)))) k)))))
+        (let [client ((requiring-resolve 'overtone.osc/osc-client) host port)
+              winner (get (swap! clients (fn [m] (if (contains? m k) m (assoc m k client)))) k)]
+          (when-not (identical? winner client)  ; Another thread opened one first, so close ours.
+            (try ((requiring-resolve 'overtone.osc/osc-close) client) (catch Throwable _)))
+          winner))))
 
 (defn send!
   "Sends an OSC message with `args` to `address` at the `host:port`

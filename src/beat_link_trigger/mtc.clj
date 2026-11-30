@@ -87,10 +87,18 @@
 
 (defonce ^:private sender-thread (atom nil))
 
+(defonce ^{:private true
+           :doc "Set while sending to the MIDI output fails, so a
+  missing or unplugged device is logged once, not on every tick."}
+  send-failing?
+  (atom false))
+
 (defn- send-messages
   [^Receiver receiver messages]
   (doseq [m messages]
     (.send receiver (->midi-message m) -1)))
+
+(declare start!)
 
 (defn- sender-loop
   "Runs until `:enabled?` turns off, sending MTC on a fixed schedule of
@@ -115,10 +123,13 @@
           (when (and receiver (seq msgs))
             (try
               (send-messages receiver msgs)
+              (when (compare-and-set! send-failing? true false)
+                (timbre/info "Sending MTC again."))
               (catch Throwable t
-                (timbre/error t "Problem sending MTC"))))
+                (when (compare-and-set! send-failing? false true)
+                  (timbre/error t "Problem sending MTC, will keep trying quietly.")))))
           (when (seq msgs)
-            (reset! status {:source new-source :timecode (:latched state (:last-full state))}))
+            (reset! status {:source new-source :timecode (or (:latched state) (:last-full state))}))
           (when (and (nil? new-source) (some? source))
             (reset! status {:source nil :timecode nil}))
           (let [next-deadline (+ deadline period-ns)
@@ -127,21 +138,26 @@
             (LockSupport/parkNanos (- next-deadline now))
             (recur state new-source next-deadline))))))
   (reset! status {:source nil :timecode nil})
-  (timbre/info "MTC sender stopped."))
+  (timbre/info "MTC sender stopped.")
+  ;; If MTC was turned back on while we were stopping, `start!` saw this thread still alive and
+  ;; did not start a new one. Clear it and start again so sending resumes.
+  (locking sender-thread
+    (when (identical? @sender-thread (Thread/currentThread))
+      (reset! sender-thread nil)))
+  (start!))
 
 (defn start!
   "Starts sending MTC if the configuration enables it and the sender
   is not already running."
   []
   (when (:enabled? @config)
-    (swap! sender-thread
-           (fn [^Thread existing]
-             (if (and existing (.isAlive existing))
-               existing
-               (doto (Thread. ^Runnable sender-loop "MTC Sender")
-                 (.setDaemon true)
-                 (.setPriority Thread/MAX_PRIORITY)
-                 (.start)))))))
+    (locking sender-thread  ; Not swap!, which could retry and start two threads.
+      (let [^Thread existing @sender-thread]
+        (when-not (and existing (.isAlive existing))
+          (reset! sender-thread (doto (Thread. ^Runnable sender-loop "MTC Sender")
+                                  (.setDaemon true)
+                                  (.setPriority Thread/MAX_PRIORITY)
+                                  (.start))))))))
 
 (defn configure!
   "Merges `changes` into the configuration, starting the sender if it

@@ -473,15 +473,6 @@
   [uuid]
   (some #(when (= uuid (seesaw/user-data (seesaw/select % [:#index]))) %) (get-triggers)))
 
-(defn scroll-to-trigger
-  "Makes sure the specified trigger is visible on behalf of an
-  expression report."
-  [uuid]
-  (when-let [trigger (find-trigger uuid)]
-    (timbre/info "Scroll to" trigger)
-    (seesaw/invoke-later (seesaw/scroll! (seesaw/select @trigger-frame [:#triggers])
-                                         :to (.getBounds ^JPanel trigger)))))
-
 (defn- adjust-triggers
   "Called when a trigger is added or removed to restore the proper
   alternation of background colors and identification of source shows.

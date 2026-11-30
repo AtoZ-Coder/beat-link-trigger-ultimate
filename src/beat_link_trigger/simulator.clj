@@ -39,15 +39,6 @@
   []
   (not-empty @simulators))
 
-(defn track-signatures
-  "Returns a set of the signatures of the tracks being simulated."
-  []
-  (->> (vals @simulators)
-       (remove #(or (:partial %) (:closing %)))
-       (map :track)
-       (map :signature)
-       set))
-
 (defn for-player
   "Returns the simulator window with the specified player number, if one
   is open."
@@ -267,23 +258,6 @@
                                                         (assoc :preview component)
                                                         (dissoc :partial)))))
     (update-tempo uuid)))
-
-(defn recompute-track-models
-  "Updates the track combo-boxes of all open windows to reflect the
-  addition or removal of tracks or shows."
-  []
-  (let [model (track-menu-model)
-        index (group-by :signature model)]
-    (doseq [simulator (vals @simulators)]
-      (let [combo (seesaw/select (:frame simulator) [:#track])
-            old   (seesaw/selection combo)
-            new   (first (index (:signature old)))]
-        (when new (swap! simulators assoc-in [(:uuid simulator) :adjusting] true))  ; Can retain old track.
-        (seesaw/config! combo :model model)
-        (if new
-          (seesaw/selection! combo new)
-          (set-simulation-data (:uuid simulator) (first model)))  ; Lost old track.
-        (swap! simulators update (:uuid simulator) dissoc :adjusting)))))
 
 (defn- handle-play-toggle
   "Respond to someone clicking the Play button."
