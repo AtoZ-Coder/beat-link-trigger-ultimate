@@ -13,6 +13,7 @@
             [beat-link-trigger.menus :as menus]
             [beat-link-trigger.mixer-window :as mixer-window]
             [beat-link-trigger.mtc-window :as mtc-window]
+            [beat-link-trigger.network-log :as network-log]
             [beat-link-trigger.nrepl :as nrepl]
             [beat-link-trigger.players :as players]
             [beat-link-trigger.playlist-writer :as writer]
@@ -1170,9 +1171,12 @@
   background as soon as a device reappears. All windows stay open."}
   device-listener
   (reify DeviceAnnouncementListener
-    (deviceFound [_this _announcement]
+    (deviceFound [_this announcement]
+      (timbre/info "Heard" (network-log/describe-device announcement (network-log/local-addresses)))
       (rebuild-all-device-status))
-    (deviceLost [_this _announcement]
+    (deviceLost [_this announcement]
+      (timbre/info "Lost" (.getDeviceName announcement) "#" (.getDeviceNumber announcement)
+                   "at" (.getHostAddress (.getAddress announcement)))
       (rebuild-all-device-status)
       (when (and (util/online?) (empty? (.getCurrentDevices device-finder)))
         ;; We are online but lost the last DJ Link device. Reconnect in the background.
@@ -1298,10 +1302,8 @@
   feedback if the current environment is not appropriate, or even not
   ideal. A Seesaw event handler, but we ignore the event argument."
   [_]
-  (if (.isRunning virtual-cdj)
-    (players/show-window @trigger-frame expression-globals)
-    (seesaw/alert "Must be Online to show Player Status window."
-                  :title "Beat Link Trigger is Offline" :type :error)))
+  ;; The window stays open while players are offline, showing that we are looking for them.
+  (players/show-window @trigger-frame expression-globals))
 
 (defonce ^{:private true
            :doc "The menu action which opens the Player Status window."}
@@ -1309,7 +1311,21 @@
   (delay (seesaw/action :handler show-player-status-handler
                         :name "Show Player Status"
                         :key "menu P"
-                        :enabled? false)))
+                        :enabled? true)))
+
+(defonce ^{:private true
+           :doc "The menu action which opens the Network Activity window."}
+  network-activity-action
+  (delay (seesaw/action :handler (fn [_] (network-log/show-window @trigger-frame))
+                        :name "Network Activity"
+                        :key "menu shift L"
+                        :tip "Live view of network ports, players heard, and the network log.")))
+
+(defn player-status-on-launch?
+  "Checks whether the Player Status window should open when the app
+  starts. On unless the user turned it off."
+  []
+  (get (prefs/get-preferences) :player-status-on-launch? true))
 
 (defn show-player-status
   "Try to show the player status window, giving the user appropriate
@@ -1464,6 +1480,8 @@
         online-item      (seesaw/checkbox-menu-item :text (online-menu-name) :id :online :selected? (util/online?))
         real-item        (seesaw/checkbox-menu-item :text "Use Real Player Number?" :id :send-status
                                                     :selected? (real-player?))
+        launch-item      (seesaw/checkbox-menu-item :text "Open Player Status at Launch"
+                                                    :selected? (player-status-on-launch?))
         bg               (seesaw/button-group)
         track-submenu    (seesaw/menu :text "Default Track Description"
                                       :items [(seesaw/radio-menu-item :text "recordbox id [player:slot]" :id :track-id
@@ -1480,6 +1498,10 @@
                        (if (= (.getStateChange e) java.awt.event.ItemEvent/SELECTED)
                          (go-online)
                          (go-offline-by-user)))))
+    (seesaw/listen launch-item :action
+                   (fn [_]
+                     (prefs/put-preferences (assoc (prefs/get-preferences) :player-status-on-launch?
+                                                   (seesaw/value launch-item)))))
     (seesaw/listen real-item :item-state-changed
                    (fn [^java.awt.event.ItemEvent e]
                      (swap! trigger-prefs assoc :send-status? (= (.getStateChange e)
@@ -1506,7 +1528,8 @@
                                          :items [online-item real-item
                                                  (seesaw/separator)
                                                  @open-simulator-item
-                                                 @player-status-action
+                                                 @player-status-action launch-item
+                                                 @network-activity-action
                                                  (seesaw/separator)
                                                  (seesaw/action :handler (fn [_] (mtc-window/show-window))
                                                                 :name "MIDI Timecode Output")
@@ -1651,8 +1674,7 @@
   []
   (seesaw/invoke-soon
    (try
-     (seesaw/config! [@playlist-writer-action @player-status-action]
-                     :enabled? (util/online?))
+     (seesaw/config! @playlist-writer-action :enabled? (util/online?))
      (.setText (online-menu-item) (online-menu-name))
      (if (util/online?)
        (seesaw/hide! @open-simulator-item)
@@ -1792,7 +1814,14 @@
   []
   (.setUseStandardPlayerNumber virtual-cdj (real-player?))
   (if-not (.start virtual-cdj)
-    (do (timbre/warn "Unable to start VirtualCdj, will retry.") false)
+    (let [addresses (network-log/local-addresses)
+          devices   (try (seq (.getCurrentDevices device-finder)) (catch Exception _ nil))]
+      (timbre/warn "Heard DJ Link traffic but could not start talking to players, will retry."
+                   (if devices
+                     (str "Devices heard: " (clojure.string/join "; " (map #(network-log/describe-device % addresses)
+                                                                          devices)))
+                     "No devices heard any more."))
+      false)
     (do
       (timbre/info "Went online, using player number" (.getDeviceNumber virtual-cdj)
                    "and Opus Quad compatibility mode is" (.inOpusQuadCompatibilityMode virtual-cdj))
@@ -1819,13 +1848,19 @@
   reports whether any DJ Link devices are visible. A failure to start
   the finder is recorded once, not on every poll."
   []
-  (let [warned? (atom false)]
+  (let [warned?     (atom false)
+        last-report (atom 0)]
     (fn []
       (try
         (when-not (.isRunning device-finder)
           (.start device-finder))
         (reset! warned? false)
-        (boolean (seq (.getCurrentDevices device-finder)))
+        (let [present? (boolean (seq (.getCurrentDevices device-finder)))
+              now      (System/currentTimeMillis)]
+          (when (and (not present?) (> (- now @last-report) 10000))  ; Say what we are doing, every 10 seconds.
+            (reset! last-report now)
+            (network-log/log-network-summary))
+          present?)
         (catch Throwable t
           (when (compare-and-set! warned? false true)
             (problems/record! (str "Unable to search for DJ Link devices. Is rekordbox or another DJ Link "

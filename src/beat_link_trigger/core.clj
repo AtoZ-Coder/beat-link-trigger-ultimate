@@ -5,6 +5,7 @@
             [beat-link-trigger.menus :as menus]
             [beat-link-trigger.mixer :as mixer]
             [beat-link-trigger.mtc-window :as mtc-window]
+            [beat-link-trigger.network-log :as network-log]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.settings :as settings]
             [beat-link-trigger.triggers :as triggers]
@@ -40,7 +41,10 @@
    (.setContextClassLoader (Thread/currentThread) @dynamic-class-loader)  ; This is getting reset somewhere.
    (triggers/start))
   (mtc-window/restore-from-preferences)
-  (mixer/start!))
+  (mixer/start!)
+  ;; Open Player Status right away, in front. It shows that players are offline until they appear.
+  (when (triggers/player-status-on-launch?)
+    (triggers/show-player-status)))
 
 (defn start
   "Set up logging, set up our user interface look-and-feel, then make
@@ -52,6 +56,7 @@
    (start {}))
   ([{:keys [offline reset config] :as options}]
    (logs/init-logging)
+   (network-log/install-appender)  ; Feed the Network Activity window.
    (timbre/info "Beat Link Trigger starting.")
 
    ;; Set up a dynamic class loader so that users can add new jars or Maven dependencies for their
@@ -70,6 +75,11 @@
      ;; Allow dark title bars. This is supposed to be back-ported to Java 11.0.8,
      ;; but it is not yet working either.
      (System/setProperty "apple.awt.application.appearance" "system")
+
+     ;; Draw with Apple's Metal graphics pipeline on the Mac, which keeps the scrolling waveforms smooth.
+     ;; This must be set before the first window is created.
+     (when (nil? (System/getProperty "sun.java2d.metal"))
+       (System/setProperty "sun.java2d.metal" "true"))
 
      ;; Switch to the Swing Event Dispatch Thread to configure the user interface.
      (seesaw/invoke-now

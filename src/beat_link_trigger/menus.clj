@@ -227,5 +227,16 @@
                               [(seesaw/action :handler (fn [_] (help/show-user-guide))
                                               :name "User Guide (local)")
                                ;; Web and email items were removed so the menu works on an offline show network.
-                               logs/logs-action])
+                               logs/logs-action
+                               (seesaw/separator)
+                               ;; Only goes online when picked. Loaded lazily so a problem in the
+                               ;; updater can never stop the app from starting.
+                               (seesaw/action :name "Check for Updates..."
+                                              :handler (fn [_]
+                                                         (try
+                                                           ((requiring-resolve 'beat-link-trigger.updater/check-for-updates))
+                                                           (catch Throwable t
+                                                             (timbre/error t "Update checker unavailable.")
+                                                             (seesaw/alert "Check for Updates is not available in this build."
+                                                                           :title "Check for Updates" :type :error)))))])
                :id :help-menu))

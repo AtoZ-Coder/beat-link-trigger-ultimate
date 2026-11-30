@@ -62,13 +62,18 @@ If you are using a compatible mixer, and it (and the players) are all configured
 == Resizing, Maximizing, and Zooming
 
 You can resize or maximize the Player Status window to suit any screen.
-Once it is bigger or smaller than its natural size, the player sections are scaled to fill the window, and arranged in whichever number of columns makes them largest.
-(If you have set `:player-status-columns` in the trigger globals, that column count is always used.)
+Each player is a full-width row, stacked top to bottom: track and playback details on the left, and the waveforms stretched across the rest of the row.
+Once the window is bigger or smaller than its natural size, the rows share its height equally and scale to fill it, so two, three or four players always use the whole screen.
+(If you want players side by side instead, set `:player-status-columns` in the trigger globals.)
 Restoring the window to its earlier size returns it to its natural layout.
 
 To scale the whole interface, use menu:View[Zoom In], menu:View[Zoom Out], and menu:View[Actual Size] in the Triggers window, or their keyboard shortcuts kbd:[Cmd+=], kbd:[Cmd+-] and kbd:[Cmd+0] (kbd:[Ctrl] instead of kbd:[Cmd] on Windows and Linux), which also work while the Player Status window is in front.
 The zoom you choose is remembered the next time BLT starts.
 menu:View[Maximize / Restore Window] (kbd:[Ctrl+Cmd+F] on the Mac, kbd:[F11] elsewhere) fills the screen with the window in front, or returns it to its earlier size.
+
+With an external display connected, menu:View[Move to Display] lists every open window and the displays you can send it to, so you can, for example, put Player Status on the external screen and keep your laptop display free.
+menu:View[Move to Next Display] (kbd:[Ctrl+Cmd+→] on the Mac, kbd:[Ctrl+Alt+→] elsewhere) sends the window in front to the next display, staying maximized if it was.
+Player Status and the Playback Simulator reopen on the display they were last on, maximized if they were; if that display is not connected, they open on the main display instead.
 
 [#waveform-windows]
 == Larger Waveform Windows

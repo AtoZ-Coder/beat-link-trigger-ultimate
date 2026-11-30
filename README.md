@@ -9,16 +9,19 @@ It is a fork of [Beat Link Trigger](https://github.com/Deep-Symmetry/beat-link-t
 
 ## What it does
 
-- **Monitors players.** The Player Status window shows every player: track, artist, tempo, pitch, on-air, sync, master, and smooth CDJ-3000 style waveforms. Resize, maximize, and zoom it to fill any screen.
+- **Monitors players.** The Player Status window opens at launch and shows one full-width row per player, stacked top to bottom: track, artist, time, remaining, tempo, pitch, on-air, sync and master on the left, smooth CDJ-3000 style waveforms across the rest. Rows share the window height, so 2, 4 or 6 players fill the screen.
+- **Works on a second screen.** **View > Move to Display** sends any window to an external display. Zoom, resize and maximize every window.
 - **Sends OSC from triggers.** Each trigger watches a player and sends `1` to an OSC `host:port` and `/address` when the player starts, and `0` when it stops. Clojure expressions can send anything else.
 - **Sends MIDI timecode.** MTC follows the active player or a chosen player, at 24, 25, or 30 fps, with a start hour.
-- **Shows DJM-A9 mixer data (optional).** The Mixer window shows faders, EQ, crossfader and on-air per channel. The A9 connects by USB to the computer, or to an OpenWrt router that sends it over the network. Without an A9 it says "MIDI info not available" and everything else works. See [The Mixer Window](doc/modules/ROOT/pages/Mixer.adoc) and [Mixer Bridge on OpenWrt](doc/modules/ROOT/pages/MixerBridge.adoc).
+- **Shows DJM-A9 mixer data (optional).** **Network > Mixer** shows faders, trim, EQ, color, crossfader and master from an A9, over USB or from an OpenWrt router that bridges the mixer's USB MIDI to OSC. Without an A9 it says "MIDI info not available" and everything else keeps working. See [The Mixer Window](https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/blob/build/mac/doc/modules/ROOT/pages/Mixer.adoc) and [Mixer Bridge on OpenWrt](https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/blob/build/mac/doc/modules/ROOT/pages/MixerBridge.adoc).
+- **Diagnoses the network.** **Network > Network Activity** (Cmd+Shift+L) shows a live log of what the app sees on the DJ Link network, and checks player IP addresses you enter by hand.
 - **Syncs Ableton Link** through Carabiner, following the players.
 - **Feeds OBS overlays** and writes playlists of what played.
 
 ## Built for the show
 
-- **Fully offline.** Needs no Internet connection at runtime. The user guide is built in.
+- **Fully offline.** Needs no Internet connection at runtime. The user guide is built in. **Help > Check for Updates** is the only thing that goes online, and only when you pick it.
+- **OLED black.** The default "Ultimate (OLED black)" theme uses pure black backgrounds, so OLED screens switch those pixels off: no glow in a dark booth, no burn-in. Colors carry meaning only: green playing, amber master or reconnecting, red problems.
 - **Watch only.** Never sends commands to the players. It cannot load tracks, change settings, or take over sync or tempo master.
 - **Never disappears.** When every player drops off, all windows stay open, the status bar shows "Players offline," and the app reconnects by itself when a player appears.
 - **No pop-ups mid-show.** Errors go to a problem counter in the status bar and the log, never to a dialog that blocks the app.
@@ -32,10 +35,12 @@ Triggers saved by the original app with MIDI messages load as OSC triggers. Set 
 
 ## Install (macOS, Apple Silicon)
 
-1. Download the latest `.pkg` from [Releases](https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/releases).
+1. Open the [mac-test-build release](https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/releases/tag/mac-test-build) and download `Beat-Link-Trigger-Ultimate-<commit>-Apple-Silicon.pkg`.
 2. Double-click it. macOS blocks it the first time, because it is not signed.
-3. Open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**. Then run the installer.
-4. Launch **Beat Link Trigger Ultimate** from Applications. Allow **Local Network** access when asked, or it cannot see your players.
+3. Open **System Settings > Privacy & Security**, scroll down to the message about the installer, and click **Open Anyway**. Confirm, then run the installer.
+   Terminal alternative: `xattr -d com.apple.quarantine ~/Downloads/Beat-Link-Trigger-Ultimate-*.pkg`
+4. Launch **Beat Link Trigger Ultimate** from Applications. Allow **Local Network** access when macOS asks, or the app cannot see your players.
+5. Later builds: **Help > Check for Updates** downloads and opens the newest installer.
 
 To run from source instead, install Java 17 or newer and [Leiningen](https://leiningen.org), then run `lein run`.
 
@@ -47,6 +52,7 @@ To run from source instead, install Java 17 or newer and [Leiningen](https://lei
 - Put the players and the computer on one wired switch. Do not use Wi-Fi for any part of the DJ Link network.
 - Use a second network adapter on the computer for the DJ gear if you also need Internet.
 - Players older than the CDJ-900 nexus, the XDJ-RX, and the XDJ-RX2 do not support the full protocol. CDJ-3000s give the most precise position and timecode.
+- Players can use any subnet (for example 169.254.x.x, 10.x.x.x or 192.168.x.x), as long as the computer has an address on the same one. If players don't appear, open **Network > Network Activity**.
 
 ## User guide
 
