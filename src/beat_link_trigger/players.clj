@@ -651,8 +651,10 @@
 
 (defn- layout-player-row
   "Arranges the components of a Player Status cell into one full-width
-  row at scale factor `s`. A narrow block on the left leads with the
-  tempo; the track details are small beneath it. The scrolling waveform
+  row at scale factor `s`. A header line across the full width shows
+  the player number, the whole track title and the artist. Below it, a
+  narrow block on the left leads with the tempo, with the other details
+  small beneath it. The scrolling waveform
   takes the rest of the row, with the play position fixed under a
   center needle, and the whole-track overview runs underneath. Returns
   the row and the information block."
@@ -660,21 +662,24 @@
              usb-gear usb-label usb-name sd-gear sd-label sd-name art detail preview n]}]
   (let [gap        (scaled s 3)
         info-width (scaled s 236)
-        text-wmax  (str "growx, wmin 10, wmax " (- info-width (scaled s 50)))
         name-wmax  (str "wmax " (scaled s 70))
+        ;; The player number, full track title and artist run across the whole row, so long titles are never cut.
+        header     (mig/mig-panel
+                    :background palette/black
+                    :constraints [(str "insets " gap " " gap " 0 " gap ", gap " (scaled s 8)) "[][grow 0, shrink 0][grow]" ""]
+                    :items [[player "aligny center"]
+                            [title-label "aligny baseline"]
+                            [artist-label "aligny baseline, wmin 0, growx"]])
         info       (mig/mig-panel
                     :background palette/black
                     :constraints [(str "insets " gap ", gap " gap " " (scaled s 1) ", width " info-width "!")
                                   "" ""]
-                    :items [[player "spany 2, top"]
-                            [title-label (str text-wmax ", wrap")]
-                            [artist-label (str text-wmax ", wrap")]
-                            [big-tempo "span, wrap"]
+                    :items [[big-tempo "span, wrap"]
                             [on-air "span, split 2"] [beat "aligny center, wrap"]
                             [time "span, split 2"] [remain "wrap"]
                             [mood-label "span, split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]
                             [usb-gear "span, split 6, hidemode 3"] [usb-label ""] [usb-name name-wmax]
-                            [sd-gear (str "gapleft " (scaled s 8) ", hidemode 3")] [sd-label ""]
+                            [sd-gear "hidemode 3"] [sd-label (str "gapleft " (scaled s 8))]
                             [sd-name name-wmax]])
         wave-panel (mig/mig-panel
                     :background palette/black
@@ -685,6 +690,7 @@
                              [[preview (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 56))]]))
         row        (seesaw/border-panel :id (keyword (str "player-" n))
                                         :background palette/black
+                                        :north header
                                         :west info
                                         :center wave-panel)]
     (.setVisible ^JComponent art false)  ; Artwork is not shown in the compact rows.
@@ -721,8 +727,8 @@
         small-font     (let [^Font base (UIManager/getFont "Label.font")]
                          (.deriveFont base (float (* s 10.5))))
         title-label    (seesaw/label :text "[track metadata not available]"
-                                     :font (Font. "sansserif" Font/BOLD (scaled s 12)) :foreground palette/text)
-        artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/PLAIN (scaled s 11))
+                                     :font (Font. "sansserif" Font/BOLD (scaled s 16)) :foreground palette/text)
+        artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/PLAIN (scaled s 13))
                                      :foreground palette/light-blue)
         usb-name       (seesaw/label :id :usb-name :foreground palette/muted :font small-font
                                      :text (if (opus-quad?)
