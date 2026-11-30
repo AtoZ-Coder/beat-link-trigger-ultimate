@@ -8,12 +8,8 @@
   (:require [clojure.repl :refer :all]
             [clojure.set]
             [clojure.string :as str]
-            [beat-carabiner.core :as beat-carabiner]
-            [beat-link-trigger.carabiner :as carabiner]
             [beat-link-trigger.help :as help]
-            [beat-link-trigger.overlay :as overlay]
             [beat-link-trigger.players :as players]
-            [beat-link-trigger.playlist-writer :as playlist-writer]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.simulator :as sim]
             [beat-link-trigger.socket-picker :as socket-picker]
@@ -204,27 +200,6 @@
   extract-device-update, but was published in the Break Buddy
   integration example, so is kept for backwards compatibility."
   extract-device-update)
-
-(defn set-overlay-background-color
-  "Sets the color that will be used to draw the background in the
-  waveform views served by the OBS overlay server, can be changed to
-  support different template designs."
-  [color]
-  ((requiring-resolve 'beat-link-trigger.overlay/set-wave-background-color) color))
-
-(defn set-overlay-indicator-color
-  "Sets the color that will be used to draw tick marks and paused
-  playback indicators in waveform views served by the OBS overlay
-  server, can be changed to support different template designs."
-  [color]
-  ((requiring-resolve 'beat-link-trigger.overlay/set-wave-indicator-color) color))
-
-(defn set-overlay-emphasis-color
-  "Sets the color that will be used to draw tick marks and paused
-  playback indicators in waveform views served by the OBS overlay
-  server, can be changed to support different template designs."
-  [color]
-  ((requiring-resolve 'beat-link-trigger.overlay/set-wave-emphasis-color) color))
 
 (defn replace-artist-line
   "Allows customization of what is displayed in the artist line of the

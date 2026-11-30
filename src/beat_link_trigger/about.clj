@@ -7,7 +7,7 @@
             [seesaw.core :as seesaw])
   (:import [java.awt RenderingHints Graphics2D]
            [javax.imageio ImageIO]
-           [javax.swing JButton JFrame JTextArea]))
+           [javax.swing JFrame JTextArea]))
 
 (defonce ^{:private true
            :doc "Holds the About window when it is open."}
@@ -106,50 +106,3 @@
   (seesaw/invoke-later
    (.toFront ^JFrame (swap! frame #(or % (create-frame create-about-panel))))))
 
-(defn- create-searching-panel
-  "Create the panel explaining that we are searching for DJ Link
-  devices. `continue-offline` and `quit` are atoms that we should set
-  to `true` if the user clicks the corresponding button, and
-  `paint-fn` is the function which paints the animated backdrop."
-  [continue-offline quit paint-fn]
-  (let [^JButton continue-button (seesaw/button :text "Continue Offline"
-                                                :listen [:action-performed (fn [_] (reset! continue-offline true))])
-        ^JButton quit-button     (seesaw/button :text "Quit"
-                                                :listen [:action-performed (fn [_] (reset! quit true))])
-        buttons                  (seesaw/border-panel :opaque? false :west continue-button :east quit-button)
-        panel                    (seesaw/border-panel :border 10 :background "black" :paint paint-fn
-                                                      :south buttons :north (seesaw/progress-bar :indeterminate? true))]
-    panel))
-
-(defn create-searching-frame
-  "Create and show a frame that explains we are looking for devices.
-  `continue-offline` and `quit` are atoms that we should set to `true`
-  if the user clicks the corresponding button."
-  [continue-offline quit]
-  (seesaw/invoke-now
-   (let [searching (create-frame (partial create-searching-panel continue-offline quit)
-                                 :title "Looking for DJ Link devices…")]
-     (seesaw/config! searching :resizable? false :on-close :nothing)
-     (seesaw/pack! searching)
-     (seesaw/show! searching)
-     searching)))
-
-(defn build-troubleshooting-window
-  "Creates and displays a frame that shows we are having trouble finding
-  DJ Link devices, and information about the current network."
-  [network-label continue-offline quit]
-  (let [continue-button (seesaw/button :text "Continue Offline"
-                                       :listen [:action-performed (fn [_] (reset! continue-offline true))])
-        quit-button     (seesaw/button :text "Quit"
-                                       :listen [:action-performed (fn [_] (reset! quit true))])
-        buttons         (seesaw/border-panel :opaque? false :west continue-button :east quit-button)
-        scroll          (seesaw/scrollable network-label)
-        panel           (seesaw/border-panel :border 10 :center scroll :south buttons
-                                             :north (seesaw/progress-bar :indeterminate? true))
-        ^JFrame root    (seesaw/frame :title "No DJ Link Devices Found Yet..."
-                                      :on-close :nothing
-                                      :content panel)]
-    (seesaw/pack! root)
-    (.setLocationRelativeTo root nil)
-    (seesaw/show! root)
-    root))

@@ -16,8 +16,6 @@ It is a fork of [Beat Link Trigger](https://github.com/Deep-Symmetry/beat-link-t
 - **Sends MIDI timecode.** MTC follows the active player or a chosen player, at 24, 25, or 30 fps, with a start hour.
 - **Shows DJM-A9 mixer data (optional).** **Network > Mixer** shows faders, trim, EQ, color, crossfader and master from an A9, over USB or through an OpenWrt router that bridges the mixer's USB MIDI to OSC. While A9 data arrives, a mixer-shaped panel also appears on the right of Player Status. **Set Up Router...** in the Mixer window installs the bridge on the router for you over SSH. Without an A9 it says "MIDI info not available" and everything else keeps working. See [The Mixer Window](doc/modules/ROOT/pages/Mixer.adoc) and the **[OpenWrt A9 bridge guide](doc/modules/ROOT/pages/MixerBridge.adoc)**.
 - **Diagnoses the network.** **Network > Network Activity** (Cmd+Shift+L) shows a live log of what the app sees on the DJ Link network, and checks player IP addresses you enter by hand.
-- **Syncs Ableton Link** through Carabiner, following the players.
-- **Feeds OBS overlays** and writes playlists of what played.
 
 ## Built for the show
 
@@ -30,9 +28,9 @@ It is a fork of [Beat Link Trigger](https://github.com/Deep-Symmetry/beat-link-t
 
 ## Removed from the original
 
-Show files, cues, and phrase triggers. MIDI Note, CC, and Clock trigger output (MIDI timecode is the only MIDI output left). Loading tracks or settings onto players, Fader Start, and Carabiner Full sync mode. Web and email help items.
+Show files, cues, and phrase triggers. MIDI Note, CC, and Clock trigger output (MIDI timecode is the only MIDI output left). Loading tracks or settings onto players and Fader Start. Ableton Link (Carabiner), the OBS overlay web server, the playlist writer, metadata archives for the Opus Quad, and the nREPL IDE connection. Web and email help items.
 
-Triggers saved by the original app with MIDI messages load as OSC triggers. Set their target and address.
+Triggers saved by the original app with MIDI or Link messages load as OSC triggers. Set their target and address.
 
 ## Install (macOS, Apple Silicon)
 

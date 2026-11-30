@@ -1,7 +1,7 @@
 (ns beat-link-trigger.track-files
   "Reads track data (art, beat grid, cues, waveforms, song structure)
   stored as files, such as the sample tracks embedded in the app for
-  the simulator and overlay."
+  the simulator."
   (:require [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.util :as util]
             [clojure.edn :as edn])
@@ -9,13 +9,7 @@
            [org.deepsymmetry.beatlink.data AlbumArt BeatGrid CueList DataReference
             WaveformDetail WaveformFinder$WaveformStyle WaveformPreview]
            [org.deepsymmetry.beatlink.dbserver Message]
-           [java.nio.file Files FileSystem OpenOption Path]))
-
-(defn build-filesystem-path
-  "Construct a path in the specified filesystem; translates from
-  idiomatic Clojure to Java interop with the `java.nio` package."
-  ^Path [^FileSystem filesystem & elements]
-  (.getPath filesystem (first elements) (into-array String (rest elements))))
+           [java.nio.file Files OpenOption Path]))
 
 (defn read-edn-path
   "Parse the file at the specified path as EDN, and return the results."

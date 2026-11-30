@@ -130,11 +130,8 @@
   "A map from keywords identifying the kinds of files we work with to
   the filename extensions we create them with and require them to
   have."
-  {:configuration    "blt"
-   :trigger-export   "bltx"
-   :metadata-archive "blm"
-   :playlist         "csv"
-   :show             "bls"})
+  {:configuration  "blt"
+   :trigger-export "bltx"})
 
 (def ^:private file-extensions
   "A map from filename extensions we use to the corresponding keyword
@@ -343,14 +340,6 @@
           (when (odd? (count clauses))
             (list (last clauses)))))))
 
-(defmacro doseq-indexed
-  "Analogous to Clojure's `map-indexed` for `doseq`: iterate for
-  side-effects with an index."
-  {:style/indent 2}
-  [index-sym [item-sym coll] & body]
-  `(doseq [[~index-sym ~item-sym] (map list (range) ~coll)]
-     ~@body))
-
 ;; Used to represent the available players in the Triggers window
 ;; Watch menu, and the Load Track on a Player window. The `toString`
 ;; method tells Swing how to display it, and the number is what we
@@ -381,11 +370,6 @@
       (let [raw-device (:device device)]
         (or (instance? Sequencer raw-device) (instance? Synthesizer raw-device)
             (instance? CoreMidiDestination raw-device) (instance? CoreMidiSource raw-device)))))
-
-(defn get-midi-inputs
-  "Returns all available MIDI input devices as menu choice model objects"
-  []
-  (map #(MidiChoice. (:name %)) (filter usable-midi-device? (sort-by :name (midi/midi-sources)))))
 
 (defn get-midi-outputs
   "Returns all available MIDI output devices as menu choice model objects"
@@ -621,38 +605,13 @@
     (when (throttle [:bad-track-phrase entry])
       (timbre/error "Unrecognized track mood phrase type" (.mood (._parent entry))))))
 
-(defn players-signature-set
-  "Given a map from player number to signature, returns the the set of
-  player numbers whose value matched a particular signature."
-  [player-map signature]
-  (reduce (fn [result [k v]]
-            (if (= v signature)
-              (conj result k)
-              result))
-          #{}
-          player-map))
-
-(defn players-phrase-uuid-set
-  "Given a map from player number to map of chosen phrase trigger UUIDs
-  to their beat fit information, returns the the set of player numbers
-  whose value included a particular uuid."
-  [player-map uuid]
-  (reduce (fn [result [k uuid-map]]
-            (if (contains? uuid-map uuid)
-              (conj result k)
-              result))
-          #{}
-          player-map))
-
 (defn inspect-overflowed
   "Tell the user their attempt to inspect something has resulted in a
   stack overflow, which probably means there is a cycle and they need
   to use another means of exploring it."
   []
   (seesaw/alert (str "<html>A stack overflow occurred while trying to inspect your data. This probably means<br>"
-                     "that there is a cycle in the data which causes the inspector to loop forever.<br><br>"
-                     "If you want to inspect it, you will need to turn on the nREPL server with CIDER<br>"
-                     "handler, connect CIDER, and use cider-inspect to explore it interactively.")
+                     "that there is a cycle in the data which causes the inspector to loop forever.")
                 :title "Inspection Failed, Cycle in Data?" :type :error))
 
 (defn inspect-failed
@@ -662,92 +621,6 @@
   (timbre/warn t "Inspection failed")
   (seesaw/alert (str "<html>A problem occurred while trying to inspect your data.<br><br>" t)
                 :title "Inspection Failed" :type :error))
-
-;;; "A poor man's interval tree, from http://clj-me.cgrand.net/2012/03/16/a-poor-mans-interval-tree/
-;;; turns out to offer exactly the API I need for figuring out which cues overlap a beat. I only needed
-;;; to extend it a slight amount in order to also find cues whose intervals overlap each other.
-
-(defn interval-lt
-  "A partial order on intervals and points, where an interval is defined
-  by the vector [from to) (notation I recall meaning it includes the
-  lower bound but excludes the upper bound), and either can be `nil`
-  to indicate negative or positive infinity. A single point at `n` is
-  represented by `[n n]`."
-  [[a b] [c _]]
-  (boolean (and b c
-                (if (= a b)
-                  (neg? (compare b c))
-                  (<= (compare b c) 0)))))
-
-(def empty-interval-map
-  "An interval map with no content."
-  (sorted-map-by interval-lt [nil nil] #{}))
-
-(defn- isplit-at
-  "Splits the interval map at the specified value, unless it already has
-  a boundary there."
-  [interval-map x]
-  (if x
-    (let [[[a b :as k] vs] (find interval-map [x x])]
-      (if (or (= a x) (= b x))
-        interval-map
-        (-> interval-map (dissoc k) (assoc [a x] vs [x b] vs))))
-    interval-map))
-
-(defn matching-subsequence
-  "Extracts the sequence of key, value pairs from the interval map which
-  cover the supplied range (either end of which can be `nil`, meaning
-  from the beginning or to the end)."
-  [interval-map from to]
-  (cond
-    (and from to)
-    (subseq interval-map >= [from from] < [to to])
-    from
-    (subseq interval-map >= [from from])
-    to
-    (subseq interval-map < [to to])
-    :else
-    interval-map))
-
-(defn- ialter
-  "Applies the specified function and arguments to all intervals that
-  fall within the specified range in the interval map, splitting it at
-  each end if necessary so that the exact desired range can be
-  affected."
-  [interval-map from to f & args]
-  (let [interval-map (-> interval-map (isplit-at from) (isplit-at to))
-        kvs          (for [[r vs] (matching-subsequence interval-map from to)]
-                       [r (apply f vs args)])]
-    (into interval-map kvs)))
-
-(defn iassoc
-  "Add a value to the specified range in an interval map."
-  [interval-map from to v]
-  (ialter interval-map from to conj v))
-
-(defn idissoc
-  "Remove a value from the specified range in an interval map. If you
-  are going to be using this function much, it might be worth adding
-  code to consolidate ranges that are no longer distinct."
-  [interval-map from to v]
-  (ialter interval-map from to disj v))
-
-(defn iget
-  "Find the values that are associated with a point or interval within
-  the interval map. Calling with a single number will look up the
-  values associated with just that point; calling with two arguments,
-  or with an interval vector, will return the values associated with
-  any interval that overlaps the supplied interval."
-  ([interval-map x]
-   (if (vector? x)
-     (let [[from to] x]
-       (iget interval-map from to))
-     (get interval-map [x x])))  ; Yes, `get`, not `iget`, don't try to "fix" this, you'll break it!
-  ([interval-map from to]
-   (reduce (fn [result [_ vs]]
-             (clojure.set/union result vs))
-           #{}
-           (take-while (fn [[[start]]] (< (or start (dec to)) to)) (matching-subsequence interval-map from nil)))))
 
 ;;; Support for simulating events
 
@@ -766,7 +639,7 @@
   ([]
    (tracks-for-simulation false))
   ([phrases-required?]
-   (let [samples @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data)]
+   (let [samples @@(requiring-resolve 'beat-link-trigger.sim-data/sample-track-data)]
      (cond->> (keys samples)
        phrases-required?
        (filter (fn [entry] (get-in samples [entry :phrases])))))))
@@ -779,7 +652,7 @@
   `:phrases-required?`."
   [& {:keys [entry phrases-required?]}]
   (let [entry  (or entry (rand-nth (tracks-for-simulation phrases-required?)))
-        sample (get @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data) entry)]
+        sample (get @@(requiring-resolve 'beat-link-trigger.sim-data/sample-track-data) entry)]
     (merge (select-keys sample [:cue-list :metadata :preview :detail :signature])
            {:song-structure    (:phrases sample)
             :grid              (:beat-grid sample)

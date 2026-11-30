@@ -5,13 +5,11 @@
             [beat-link-trigger.help :as help]
             [beat-link-trigger.logs :as logs]
             [beat-link-trigger.util :as util]
-            [clojure.java.browse]
             [clojure.string]
-            [cemerick.url :as url]
             [seesaw.core :as seesaw]
             [seesaw.util]
             [taoensso.timbre :as timbre])
-  (:import [java.awt Desktop Desktop$Action]))
+  (:import [java.awt Desktop]))
 
 (defn on-mac?
   "Do we seem to be running on a Mac?"
@@ -19,13 +17,6 @@
   (-> (System/getProperty "os.name")
       clojure.string/lower-case
       (clojure.string/includes? "mac")))
-
-(defn on-windows?
-  "Do we seem to be running on Windows?"
-  []
-  (-> (System/getProperty "os.name")
-      clojure.string/lower-case
-      (clojure.string/includes? "windows")))
 
 (defn on-java-8?
   "Are we (incredibly) still stuck back on Java 8?"
@@ -127,88 +118,6 @@
      [(seesaw/separator)
       (seesaw/action :handler (fn [_] (quit))
                      :name "Exit")])))
-
-(defn mail-supported?
-  "Checks whether the runtime supports opening the default mail client."
-  []
-  (and (Desktop/isDesktopSupported)
-       (.. Desktop getDesktop (isSupported Desktop$Action/MAIL))))
-
-(defn compose-mail
-  "Launches the system email client to send a message with the supplied
-  initial subject and body. Use `\\r\\n` inside the body to separate
-  lines."
-  [subject body]
-  (let [uri (java.net.URI. (str "mailto:james@deepsymmetry.org?subject=" (url/url-encode subject)
-                                "&body=" (url/url-encode body)))]
-    (.. Desktop getDesktop (mail uri))))
-
-(def zulip-chat-url
-  "Where people discuss Beat Link Trigger."
-  "https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger")
-
-(def project-home-url
-  "The GitHub front page for the project."
-  "https://github.com/Deep-Symmetry/beat-link-trigger")
-
-(def issues-url
-  "The project Issues page on GitHub."
-  "https://github.com/Deep-Symmetry/beat-link-trigger/issues")
-
-(def default-issue-description
-  "The placeholder text to insert when we do not have an issue of our
-  own to report."
-  (str "(Please fill in as many details as you can here.\r\n"
-       "  * What did you expect and what actually happened?\r\n"
-       "  * Can you include screen shots if they will help explain it?\r\n"
-       "  * Can you copy and paste relevant sections of the logs (found "
-       "under Help->Open Logs Folder) showing stack traces when things "
-       "were going wrong?\r\n"
-       " The more you can share, the more likely we will be able to help.)"))
-
-(defn- version-block
-  "Builds an email chunk reporting the versions of the application,
-  Java, and operating system."
-  []
-  (str "Beat Link Trigger version: " (util/get-version)
-       (when-let [built (util/get-build-date)]
-         (str ", built " built))
-       "\r\n"
-       "Java version: " (util/get-java-version) "\r\n"
-       "Operating system: " (util/get-os-version) "\r\n\r\n"))
-
-(defn report-issue
-  "If the system email client can be launched, composes an email with
-  information useful for reporting an issue. If `text` is supplied it
-  is used as the initial issue description (lines must be separated
-  using `\\r\\n`). The user can still edit the email and decide
-  whether or not they want to send it.
-
-  If we can't launch an email client, we simply try to open the
-  project Issues page in a web browser and let the user take it from
-  there."
-  ([]
-   (report-issue nil))
-  ([text]
-   (if (mail-supported?)
-     (let [body (str (version-block)
-                     "Issue description:\r\n"
-                     (or text default-issue-description))]
-       (compose-mail "Beat Link Trigger issue report" body))
-     (clojure.java.browse/browse-url issues-url))))
-
-(defn send-greeting
-  "Puts together a template user greeting email and then
-  uses [[compose-mail]] to present it to the user for editing and
-  sending."
-  []
-  (compose-mail "Greetings from a Beat Link Trigger User"
-                (str "Hi, James!\r\n\r\n"
-                     "My name is: \r\n"
-                     "I live in: \r\n"
-                     "The cool things I am using (or plan to use) Beat Link Trigger for are: \r\n\r\n\r\n"
-                     "And, some less-fun but nerdy version information...\r\n"
-                     (version-block))))
 
 (defn build-help-menu
   "Creates the help menu, which will also include the actions which are

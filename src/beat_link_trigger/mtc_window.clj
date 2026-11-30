@@ -16,6 +16,12 @@
 
 (defonce ^{:private true :doc "The window, once created."} window (atom nil))
 
+(defonce ^{:private true
+           :doc "Applies settings changes one at a time, in the order they were made."}
+  apply-agent
+  (agent nil :error-mode :continue
+         :error-handler (fn [_ t] (timbre/error t "Problem applying MIDI timecode settings"))))
+
 (defn- open-receiver
   "Opens the named MIDI output and returns its receiver, or `nil`."
   [device-name]
@@ -38,10 +44,18 @@
   the MIDI output if needed, and starts sending if enabled."
   [settings]
   (let [{:keys [output-name]} settings
+        current               @mtc/config
+        ;; Reuse the open output when only the frame rate, hour or player changed, so we
+        ;; don't open a new receiver (and leak the old one) on every click.
+        reuse?                (and (:receiver current) (= output-name (:output-name current)))
         receiver              (when (and (:enabled? settings) output-name)
-                                (open-receiver output-name))]
+                                (if reuse? (:receiver current) (open-receiver output-name)))]
     (mtc/configure! (assoc (select-keys settings [:enabled? :output-name :fps :offset-ms :follow-active? :player])
-                           :receiver receiver))))
+                           :receiver receiver))
+    ;; Close the previous output only after the sender has switched away from it.
+    (when-let [^javax.sound.midi.Receiver old (:receiver current)]
+      (when-not (identical? old receiver)
+        (try (.close old) (catch Throwable t (timbre/debug t "Problem closing old MTC output")))))))
 
 (defn restore-from-preferences
   "Called at startup: restores saved MTC settings and starts sending if
@@ -82,9 +96,10 @@
                                                :follow-active? (seesaw/value follow)
                                                :player         (seesaw/selection player)}]
                        (seesaw/config! player :enabled? (not (:follow-active? settings)))
-                       (future
-                         (apply-settings! settings)
-                         (save-settings))))
+                       (send-off apply-agent (fn [_]
+                                               (apply-settings! settings)
+                                               (save-settings)
+                                               nil))))
         ^JFrame root (seesaw/frame :title "MIDI Timecode Output" :on-close :hide
                                    :content (mig/mig-panel
                                              :items [[enabled "span, wrap"]
