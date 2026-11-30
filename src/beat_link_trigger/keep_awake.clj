@@ -28,7 +28,7 @@
       (locking process
         (let [^Process existing @process]
           (when-not (and existing (.isAlive existing))
-            (let [pid (str (.pid (ProcessHandle/current)))
+            (let [pid (str (.pid (java.lang.ProcessHandle/current)))
                   p   (-> (ProcessBuilder. ^java.util.List [caffeinate "-d" "-i" "-w" pid])
                           (.redirectErrorStream true)
                           (.redirectOutput java.lang.ProcessBuilder$Redirect/DISCARD)
