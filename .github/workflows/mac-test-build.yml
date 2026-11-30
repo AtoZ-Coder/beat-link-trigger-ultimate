@@ -18,6 +18,8 @@ concurrency:
 
 env:
   app_name: Beat Link Trigger Ultimate
+  # The installed app's macOS version is 8.1.<run number>, so each build
+  # counts as an upgrade for macOS Installer.
   app_version: 8.1.0
   app_identifier: org.atozcoder.beat-link-trigger-ultimate
   java_modules: java.base,java.desktop,java.management,java.naming,java.prefs,java.sql,jdk.javadoc,jdk.zipfs,jdk.unsupported,java.net.http,jdk.crypto.ec
@@ -136,7 +138,7 @@ jobs:
                  --icon .github/resources/BeatLink.icns \
                  --description "Show monitoring and OSC for Pioneer DJ Link players" \
                  --vendor "AtoZ-Coder" --copyright "Based on Beat Link Trigger by Deep Symmetry, LLC" \
-                 --mac-package-identifier "$app_identifier" --app-version "$app_version" \
+                 --mac-package-identifier "$app_identifier" --app-version "${app_version%.*}.${GITHUB_RUN_NUMBER}" \
                  --dest dist
         pkg_name="Beat-Link-Trigger-Ultimate-${short_sha}-${{ matrix.label }}.pkg"
         mv dist/*.pkg "dist/$pkg_name"

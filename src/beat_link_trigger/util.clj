@@ -50,6 +50,21 @@
   []
   (str (System/getProperty "os.name") " " (System/getProperty "os.version")))
 
+(def ^:private build-info-data
+  (delay (when-let [resource (clojure.java.io/resource "beat_link_trigger/build.edn")]
+           (try
+             (clojure.edn/read-string (slurp resource))
+             (catch Exception e
+               (timbre/warn e "Unable to read build information.")
+               nil)))))
+
+(defn get-build-info
+  "Returns `{:commit \"abc1234\" :built \"2026-11-28T23:06:56Z\"}` for
+  a packaged Mac build (the build workflow writes `build.edn`), or `nil`
+  when running from source or a hand-made build."
+  []
+  @build-info-data)
+
 (defn get-build-date
   "Returns the date this jar was built, if we are running from a jar."
   []
