@@ -1,7 +1,9 @@
 (ns beat-link-trigger.players
   "Provides the user interface for seeing the status of active
   players."
-  (:require [beat-link-trigger.connection :as connection]
+  (:require [beat-link-trigger.a9-panel :as a9]
+            [beat-link-trigger.connection :as connection]
+            [beat-link-trigger.mixer :as mixer]
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.simulator :as simulator]
@@ -1069,6 +1071,49 @@
   Kept so that Global Setup Expressions which set it still work."}
   allow-ugly-resizing (atom false))
 
+(def ^:private a9-max-share
+  "The most of the window's width the A9 panel may take."
+  0.42)
+
+(def ^:private a9-status-h
+  "Height of the status line above the A9 panel, in pixels at scale 1."
+  26)
+
+(defn- a9-panel-width
+  "How wide the A9 panel should be for content `w` by `h` pixels: as wide
+  as its shape needs at full height, but never more than its share."
+  ^long [w h]
+  (long (max 0 (min (* a9-max-share w)
+                    (* (/ a9/width a9/height) (- h a9-status-h 12))))))
+
+(defn- create-a9-panel
+  "The DJM-A9 panel shown on the right of Player Status while mixer MIDI
+  data arrives. Draws the whole mixer scaled to fit, with a status line
+  naming where the data comes from."
+  ^JComponent []
+  (doto (proxy [javax.swing.JPanel] []
+          (paintComponent [^Graphics2D g]
+            (try
+              (let [^javax.swing.JPanel this this
+                    w (.getWidth this)
+                    h (.getHeight this)
+                    {:keys [availability network channels global]} (mixer/snapshot)]
+                (.setColor g Color/BLACK)
+                (.fillRect g 0 0 w h)
+                (.setColor g palette/outline)
+                (.fillRect g 0 0 1 h)
+                (.setRenderingHint g RenderingHints/KEY_TEXT_ANTIALIASING RenderingHints/VALUE_TEXT_ANTIALIAS_ON)
+                (.setFont g (Font. Font/SANS_SERIF Font/PLAIN 14))
+                (.setColor g palette/green)
+                (.drawString g (str "DJM-A9   " (:text availability)) 12 18)
+                (a9/paint g 8 a9-status-h (- w 12) (- h a9-status-h 6)
+                          {:channels channels
+                           :global   (assoc-in global [:beat-fx :bpm] (:bpm network))}))
+              (catch Throwable t
+                (timbre/debug t "Problem drawing A9 panel")))))
+    (.setBackground Color/BLACK)
+    (.setVisible false)))
+
 (defn- create-window
   "Creates the Player Status window. It can be resized and maximized;
   once its size differs from the size it packs to, the player cells
@@ -1082,6 +1127,12 @@
           _             (util/set-window-icon! root)
           no-players    (build-no-player-indicator)
           detail-zooms  (atom {})
+          ;; The A9 panel sits on the right, shown only while mixer MIDI data arrives.
+          a9-panel      (create-a9-panel)
+          a9-shown?     (fn [] (.isVisible a9-panel))
+          size-a9!      (fn [w h]
+                          (.setPreferredSize a9-panel (Dimension. (int (if (a9-shown?) (a9-panel-width w h) 0))
+                                                                  (int (max 1 h)))))
           ;; :scale and :cells describe the current cells, :chan shuts them down, :natural is their size
           ;; at scale 1.0, :columns is the current column count, and :packed-size the size the window
           ;; had after we last packed it.
@@ -1107,9 +1158,12 @@
                                                          1.0))))))
           show-grid!    (fn [visible columns]
                           (swap! state assoc :columns columns)
-                          (seesaw/config! root :content (seesaw/scrollable
-                                                         (players-present visible no-players columns)
-                                                         :hscroll :as-needed :vscroll :as-needed))
+                          (seesaw/config! root :content (seesaw/border-panel
+                                                         :background Color/BLACK
+                                                         :center (seesaw/scrollable
+                                                                  (players-present visible no-players columns)
+                                                                  :hscroll :as-needed :vscroll :as-needed)
+                                                         :east a9-panel))
                           (.revalidate (.getRootPane root))
                           (.repaint root))
           pack!         (fn []
@@ -1118,13 +1172,28 @@
                               (build-cells! zoom))
                             (let [visible (visible-player-cells (:cells @state))]
                               (show-grid! visible (player-columns visible))
+                              (when (a9-shown?)
+                                ;; Natural size: as tall as the player rows, as wide as the mixer's shape needs.
+                                (let [[_ nat-h] (:natural @state)
+                                      cols      (max 1 (int (player-columns visible)))
+                                      rows      (max 1 (long (Math/ceil (/ (double (max 1 (count visible))) cols))))
+                                      grid-h    (* rows (double nat-h) (double (or (:scale @state) 1.0)))]
+                                  (size-a9! 1.0E9 (max 480.0 grid-h))))
                               (seesaw/pack! root)
-                              (swap! state assoc :packed-size (.getSize root)))))
+                              (swap! state assoc :packed-size (.getSize root))
+                              ;; Never pack wider than the screen. Shrinking the window makes it user-sized,
+                              ;; so the resize handler fits rows and panel into it.
+                              (let [screen (.getMaximumWindowBounds (java.awt.GraphicsEnvironment/getLocalGraphicsEnvironment))]
+                                (when (> (.getWidth root) (.getWidth screen))
+                                  (.setSize root (int (.getWidth screen)) (int (min (.getHeight root) (.getHeight screen)))))))))
           fit!          (fn []
                           (let [visible (visible-player-cells (:cells @state))
                                 n       (count visible)
                                 content (.getContentPane root)
-                                avail-w (- (.getWidth content) 4)
+                                _       (size-a9! (.getWidth content) (.getHeight content))
+                                avail-w (- (.getWidth content) 4 (if (a9-shown?) (a9-panel-width (.getWidth content)
+                                                                                                  (.getHeight content))
+                                                                     0))
                                 avail-h (- (.getHeight content) 4)]
                             (if (or (zero? n) (< avail-w 50) (< avail-h 50))
                               (show-grid! visible nil)
@@ -1172,6 +1241,18 @@
           resize-timer  (doto (javax.swing.Timer. 150 (reify java.awt.event.ActionListener
                                                         (actionPerformed [_this _] (resized!))))
                           (.setRepeats false))
+          ;; Shows the A9 panel when mixer MIDI starts arriving, hides it when it stops, and
+          ;; redraws it while shown. Laying out again gives the waveforms back the space.
+          a9-timer      (javax.swing.Timer. 80 (reify java.awt.event.ActionListener
+                                                 (actionPerformed [_this _]
+                                                   (try
+                                                     (let [want? (boolean (:available? (mixer/availability)))]
+                                                       (if (not= want? (a9-shown?))
+                                                         (do (.setVisible a9-panel want?)
+                                                             (refresh!))
+                                                         (when want? (.repaint a9-panel))))
+                                                     (catch Throwable t
+                                                       (timbre/debug t "Problem updating A9 panel"))))))
           zoom-key      (keyword (gensym "player-status-"))
           dev-listener  (reify DeviceAnnouncementListener  ; Update the grid contents as players come and go
                           (deviceFound [_this _]
@@ -1204,6 +1285,7 @@
       (seesaw/listen root :window-closed (fn [_]
                                            (when-let [chan (:chan @state)] (>!! chan :done))
                                            (.stop resize-timer)
+                                           (.stop a9-timer)
                                            (ui-scale/remove-zoom-listener zoom-key)
                                            (reset! player-window nil)
                                            (.removeDeviceAnnouncementListener device-finder dev-listener)
@@ -1216,6 +1298,7 @@
       (.addWindowStateListener root (reify java.awt.event.WindowStateListener
                                       (windowStateChanged [_this _] (.restart resize-timer))))
       (.setResizable root true)
+      (.start a9-timer)
       (reset! player-window root))
     (catch Exception e
       (timbre/error e "Problem creating Player Status window."))))

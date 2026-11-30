@@ -32,3 +32,20 @@
   (is (= 0.0 (codec/audible-level {:fader 1.0 :assign :a} 1.0 nil)) "A side with crossfader hard B")
   (is (= 1.0 (codec/audible-level {:fader 1.0 :assign :b} 1.0 nil)))
   (is (= 1.0 (codec/audible-level {:fader 1.0 :assign :thru} 0.0 nil))))
+
+(deftest applies-buttons-and-effects
+  (let [s (-> codec/empty-state
+              (codec/apply-note nil 1 11 127)
+              (codec/apply-note nil 1 3 127)
+              (codec/apply-note nil 1 87 127)
+              (codec/apply-cc nil 1 55 127)
+              (codec/apply-cc nil 1 114 127)
+              (codec/apply-cc nil 1 26 127))]
+    (is (true? (get-in s [:channels 2 :cue-a])))
+    (is (= 3 (get-in s [:global :beat-fx :assign])))
+    (is (= :filter (get-in s [:global :color-fx :selected])))
+    (is (= "ECHO" (get-in s [:global :beat-fx :effect])))
+    (is (true? (get-in s [:global :beat-fx :on])))
+    (is (= 1.0 (get-in s [:global :phones-a :level])))
+    (is (false? (get-in (codec/apply-note s nil 1 11 0) [:channels 2 :cue-a])))
+    (is (nil? (get-in (codec/apply-note s nil 1 87 0) [:global :color-fx :selected])))))

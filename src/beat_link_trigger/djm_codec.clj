@@ -27,11 +27,53 @@
   {65 1, 66 2, 67 3, 68 4})
 
 (def global-controls
-  "Maps a control change number to a mixer-wide control."
+  "Maps a control change number to a mixer-wide control. A keyword is a
+  top-level key under `:global`, a vector is a path under it."
   {11  :crossfader
    24  :master
    25  :booth
-   108 :color-parameter})
+   109 :booth-high
+   110 :booth-low
+   108 [:color-fx :parameter]
+   26  [:phones-a :level]
+   27  [:phones-a :mix]
+   86  [:phones-b :level]
+   85  [:phones-b :mix]
+   30  [:mic :high]
+   31  [:mic :low]
+   100 [:mic :fx-param]
+   101 [:mic :reverb]
+   91  [:beat-fx :level]})
+
+(def toggle-controls
+  "Control changes that act as on/off switches (127 on, 0 off)."
+  {104 [:beat-fx :frequency :low]
+   103 [:beat-fx :frequency :mid]
+   102 [:beat-fx :frequency :high]
+   114 [:beat-fx :on]})
+
+(def beat-fx-types
+  "Control changes sent when a Beat FX type is selected, and its name."
+  {42 "DELAY" 55 "ECHO" 51 "PING PONG" 43 "SPIRAL" 62 "HELIX" 54 "REVERB" 50 "FLANGER"
+   57 "PHASER" 59 "FILTER" 58 "TRIPLET FILTER" 53 "TRANS" 46 "ROLL" 47 "TRIPLET ROLL" 61 "MOBIUS"})
+
+(def note-toggles
+  "Notes that report a button's on/off state, with Button Type set to
+  Toggle on the mixer. Velocity above 0 is on."
+  {10 [:channels 1 :cue-a] 11 [:channels 2 :cue-a] 12 [:channels 3 :cue-a] 13 [:channels 4 :cue-a]
+   16 [:channels 1 :cue-b] 17 [:channels 2 :cue-b] 18 [:channels 3 :cue-b] 19 [:channels 4 :cue-b]
+   14 [:global :cue-a]     20 [:global :cue-b]
+   15 [:global :phones-a :cue-link]   21 [:global :phones-b :cue-link]
+   33 [:global :phones-a :mono-split] 34 [:global :phones-b :mono-split]
+   97 [:global :mic :talkover] 96 [:global :mic :reverb-on] 98 [:global :mic :on]})
+
+(def beat-fx-assign-notes
+  "Notes for the Beat FX channel select buttons."
+  {1 1, 2 2, 3 3, 4 4, 5 :mic, 6 :xf-a, 7 :xf-b, 8 :master})
+
+(def color-fx-notes
+  "Notes for the Sound Color FX select buttons."
+  {85 :space, 105 :dub-echo, 106 :crush, 107 :sweep, 86 :noise, 87 :filter})
 
 (def channels
   "The channel strip numbers we track."
@@ -66,8 +108,30 @@
       (if-let [ch (crossfader-assign-controls cc)]
         (assoc-in state [:channels ch :assign] (assign-position value))
         (if-let [control (global-controls cc)]
-          (assoc-in state [:global control] (normalize value))
-          state)))))
+          (assoc-in state (into [:global] (if (keyword? control) [control] control)) (normalize value))
+          (if-let [path (toggle-controls cc)]
+            (assoc-in state (into [:global] path) (pos? value))
+            (if-let [effect (beat-fx-types cc)]
+              (if (pos? value) (assoc-in state [:global :beat-fx :effect] effect) state)
+              state)))))))
+
+(defn apply-note
+  "Returns `state` updated by one note (a button). `velocity` 0 means
+  off. Unknown notes leave the state unchanged."
+  [state listen-channel midi-channel note velocity]
+  (if (and listen-channel (not= listen-channel midi-channel))
+    state
+    (let [on? (pos? velocity)]
+      (if-let [path (note-toggles note)]
+        (assoc-in state path on?)
+        (if-let [target (beat-fx-assign-notes note)]
+          (if on? (assoc-in state [:global :beat-fx :assign] target) state)
+          (if-let [effect (color-fx-notes note)]
+            (cond
+              on?                                                  (assoc-in state [:global :color-fx :selected] effect)
+              (= effect (get-in state [:global :color-fx :selected])) (assoc-in state [:global :color-fx :selected] nil)
+              :else                                                state)
+            state))))))
 
 (defn parse-short-message
   "Reads the three bytes of a MIDI channel message. Returns

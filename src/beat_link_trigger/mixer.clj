@@ -56,11 +56,12 @@
 (defn- handle-message
   "Applies one decoded MIDI channel message from either source."
   [source midi-channel number value type]
-  (when (= type :cc)
-    (swap! state (fn [s]
-                   (-> s
-                       (update :mixer codec/apply-cc (:midi-channel @config) midi-channel number value)
-                       (assoc :last-message-ms (now) :last-source source))))))
+  (let [f (case type :cc codec/apply-cc :note codec/apply-note nil)]
+    (when f
+      (swap! state (fn [s]
+                     (-> s
+                         (update :mixer f (:midi-channel @config) midi-channel number value)
+                         (assoc :last-message-ms (now) :last-source source)))))))
 
 ;; USB MIDI input.
 
