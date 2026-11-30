@@ -107,7 +107,7 @@
                                   [(seesaw/label :text "Waveform Style:") "align right"]
                                   [(seesaw/combobox :id :waveform-style
                                                     :model ["RGB" "3-Band" "Blue"]
-                                                    :selected-item (:waveform-style defaults "RGB")
+                                                    :selected-item (:waveform-style defaults "3-Band")
                                                     :listen [:item-state-changed
                                                              (fn [^ItemEvent e]
                                                                (when (= (.getStateChange e) ItemEvent/SELECTED)

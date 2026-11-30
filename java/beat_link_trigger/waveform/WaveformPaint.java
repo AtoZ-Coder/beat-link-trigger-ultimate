@@ -211,4 +211,32 @@ final class WaveformPaint {
         g.setPaint(paint);
         g.fill(path);
     }
+
+    /**
+     * Recolor one slice of an RGB waveform into a cool palette with no reds: lows blue, mids teal, highs white.
+     * This keeps the red playhead needle readable over any part of the track.
+     *
+     * @param bass energy in the low band, 0 to 1
+     * @param mid energy in the mid band, 0 to 1
+     * @param high energy in the high band, 0 to 1
+     * @return the color to draw that slice
+     */
+    static Color coolColor(float bass, float mid, float high) {
+        final float hh = high * high;
+        float r = 30 * bass + 20 * mid + 255 * hh;
+        float g = 80 * bass + 200 * mid + 255 * hh;
+        float b = 255 * bass + 190 * mid + 255 * hh;
+        final float max = Math.max(r, Math.max(g, b));
+        final float fit = (max > 255) ? 255 / max : 1;
+        final float lift = 0.55f + 0.45f * Math.max(bass, Math.max(mid, high));
+        return new Color(Math.min(255, (int) (r * fit * lift + 20)), Math.min(255, (int) (g * fit * lift + 30)),
+                Math.min(255, (int) (b * fit * lift + 60)));
+    }
+
+    /**
+     * Recolor an RGB waveform preview color (red lows, green mids, blue highs) into the cool palette.
+     */
+    static Color coolColor(Color rgb) {
+        return coolColor(rgb.getRed() / 255f, rgb.getGreen() / 255f, rgb.getBlue() / 255f);
+    }
 }
