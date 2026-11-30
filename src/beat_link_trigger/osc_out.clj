@@ -2,8 +2,11 @@
   "Sends OSC messages for triggers. Targets are written as `host:port`,
   for example `127.0.0.1:7000` or `lighting.local:8000`. Clients are
   opened on first use and reused, so sending never waits on a DNS
-  lookup after the first message."
-  (:require [clojure.string :as str]
+  lookup after the first message. Host names are looked up again in
+  the background every 15 seconds, so a target whose IP address
+  changes keeps receiving without a restart."
+  (:require [beat-link-trigger.log-limit :as log-limit]
+            [clojure.string :as str]
             [taoensso.timbre :as timbre]))
 
 (defn parse-target
@@ -22,20 +25,69 @@
   (boolean (and (string? address) (re-matches #"/[^\s#*,?\[\]{}]*" address))))
 
 (defonce ^{:private true
-           :doc "Open OSC clients, keyed by `[host port]`."}
+           :doc "Open OSC clients, keyed by `[host port]`. Each value is
+  `{:client c :ip \"1.2.3.4\"}`: the client is opened to the resolved
+  IP address, so sending never waits on name lookup."}
   clients
   (atom {}))
+
+(defn- osc-client [ip port] ((requiring-resolve 'overtone.osc/osc-client) ip port))
+
+(defn- close-client [client]
+  (try ((requiring-resolve 'overtone.osc/osc-close) client) (catch Throwable _)))
+
+(defn- resolve-ip
+  "Looks up the IP address for a host name (or returns an IP as is)."
+  ^String [host]
+  (.getHostAddress (java.net.InetAddress/getByName host)))
 
 (defn- client-for
   "Returns an open OSC client for the target, opening one if needed."
   [{:keys [host port]}]
   (let [k [host port]]
-    (or (get @clients k)
-        (let [client ((requiring-resolve 'overtone.osc/osc-client) host port)
-              winner (get (swap! clients (fn [m] (if (contains? m k) m (assoc m k client)))) k)]
-          (when-not (identical? winner client)  ; Another thread opened one first, so close ours.
-            (try ((requiring-resolve 'overtone.osc/osc-close) client) (catch Throwable _)))
-          winner))))
+    (or (:client (get @clients k))
+        (let [ip     (resolve-ip host)
+              entry  {:client (osc-client ip port) :ip ip}
+              winner (get (swap! clients (fn [m] (if (contains? m k) m (assoc m k entry)))) k)]
+          (when-not (identical? winner entry)  ; Another thread opened one first, so close ours.
+            (close-client (:client entry)))
+          (:client winner)))))
+
+(defn- ip-literal?
+  [host]
+  (boolean (re-matches #"[0-9.]+|.*:.*" host)))
+
+(defn refresh-addresses!
+  "Looks up every OSC target given by host name again. If a machine's
+  IP address changed (for example a lighting computer that got a new
+  address from DHCP), switches to the new address. Runs in the
+  background so a slow lookup never delays sending. Never throws."
+  []
+  (doseq [[[host port :as k] {:keys [ip]}] @clients
+          :when (not (ip-literal? host))]
+    (try
+      (let [new-ip (resolve-ip host)]
+        (when (not= new-ip ip)
+          (let [entry          {:client (osc-client new-ip port) :ip new-ip}
+                [before after] (swap-vals! clients (fn [m] (if (= ip (get-in m [k :ip])) (assoc m k entry) m)))]
+            (if (identical? entry (get after k))
+              (do (close-client (:client (get before k)))
+                  (timbre/info "OSC target" host "moved from" ip "to" new-ip))
+              (close-client (:client entry))))))
+      (catch Throwable t
+        (log-limit/error! [::resolve host] t (str "Unable to look up OSC target " host ", still using " ip))))))
+
+(def ^:private refresh-ms 15000)
+
+(defonce ^{:private true :doc "Background thread that keeps host name targets current."}
+  refresher
+  (delay (doto (Thread. ^Runnable (fn []
+                                    (while true
+                                      (try (Thread/sleep (long refresh-ms)) (catch InterruptedException _))
+                                      (refresh-addresses!)))
+                        "OSC Address Refresher")
+           (.setDaemon true)
+           (.start))))
 
 (defn send!
   "Sends an OSC message with `args` to `address` at the `host:port`
@@ -46,10 +98,11 @@
     (if-let [target (parse-target target-text)]
       (if (valid-address? address)
         (do
+          (force refresher)
           (apply (requiring-resolve 'overtone.osc/osc-send) (client-for target) address args)
           true)
         (do (timbre/warn "Not sending OSC, invalid address:" address) false))
       (do (timbre/warn "Not sending OSC, invalid target:" target-text) false))
     (catch Throwable t
-      (timbre/error t "Problem sending OSC to" target-text address)
+      (log-limit/error! [::send target-text address] t (str "Problem sending OSC to " target-text " " address))
       false)))

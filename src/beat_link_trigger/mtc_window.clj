@@ -7,7 +7,6 @@
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.util :as util]
-            [overtone.midi :as midi]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -21,16 +20,6 @@
   apply-agent
   (agent nil :error-mode :continue
          :error-handler (fn [_ t] (timbre/error t "Problem applying MIDI timecode settings"))))
-
-(defn- open-receiver
-  "Opens the named MIDI output and returns its receiver, or `nil`."
-  [device-name]
-  (when device-name
-    (try
-      (:receiver (midi/midi-out (str "^" (java.util.regex.Pattern/quote device-name) "$")))
-      (catch Throwable t
-        (timbre/warn t "Unable to open MIDI output for timecode:" device-name)
-        nil))))
 
 (defn- save-settings
   "Stores the user-facing MTC settings in the preferences."
@@ -49,7 +38,7 @@
         ;; don't open a new receiver (and leak the old one) on every click.
         reuse?                (and (:receiver current) (= output-name (:output-name current)))
         receiver              (when (and (:enabled? settings) output-name)
-                                (if reuse? (:receiver current) (open-receiver output-name)))]
+                                (if reuse? (:receiver current) (mtc/open-receiver output-name)))]
     (mtc/configure! (assoc (select-keys settings [:enabled? :output-name :fps :offset-ms :follow-active? :player])
                            :receiver receiver))
     ;; Close the previous output only after the sender has switched away from it.
