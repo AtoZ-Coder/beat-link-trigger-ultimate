@@ -38,8 +38,8 @@ The app finds a MIDI input named DJM within two seconds and starts reading.
 Unplug it and the window goes back to "MIDI info not available".
 
 USB to a router:: Plug the A9 into an OpenWrt router.
-A small bridge on the router sends the MIDI to the app as OSC over the network, so the computer needs no USB cable to the mixer.
-See xref:MixerBridge.adoc[].
+A small bridge on the router sends the MIDI to the app over the network, so the computer needs no USB cable to the mixer.
+The app installs the bridge for you with btn:[Set Up Router...]. See xref:MixerBridge.adoc[].
 
 [#mixer-settings]
 == Settings on the Mixer
@@ -54,7 +54,9 @@ On the A9, open My Settings > MIDI:
 
 Read A9 over USB:: Looks for a MIDI input named DJM and opens it when it appears.
 
-Listen for network bridge on OSC port:: Receives data from the router bridge. The default port is 9100.
+Listen for router bridge on OSC port:: Receives data from the router bridge. The default port is 9100.
+
+Set Up Router...:: Installs, updates or removes the bridge on an OpenWrt router. See xref:MixerBridge.adoc[].
 
 MIDI channel:: Only reads messages on this channel. Any reads every channel.
 

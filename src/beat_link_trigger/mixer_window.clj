@@ -4,8 +4,10 @@
   MIDI source is found it says so in one line and keeps showing what
   the network gives us."
   (:require [beat-link-trigger.mixer :as mixer]
+            [beat-link-trigger.mixer-bridge-install :as install]
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.util :as util]
+            [clojure.string :as str]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -163,6 +165,62 @@
       (when live?
         (draw-crossfader g global margin (- h margin xf-h) (- w (* 2 margin)) xf-h live?)))))
 
+(defn- router-dialog
+  "The Set Up Router window: type the router's address and password once,
+  press Install. The address and user are saved; the password is not,
+  since the bridge then starts on its own at every boot."
+  [^JFrame parent]
+  (let [cfg      @mixer/config
+        host     (seesaw/text :columns 16
+                              :text (or (mixer/bridge-host) (:router-host cfg) "192.168.1.1"))
+        user     (seesaw/text :columns 10 :text (or (:router-user cfg) "root"))
+        password (seesaw/password :columns 16)
+        log      (seesaw/text :multi-line? true :editable? false :rows 9 :columns 48 :wrap-lines? true)
+        busy     (atom false)
+        say      (fn [line] (seesaw/invoke-later (.append ^javax.swing.JTextArea log (str line "\n"))))
+        run      (fn [action]
+                   (when (compare-and-set! busy false true)
+                     (seesaw/text! log "")
+                     (let [settings {:host     (str/trim (seesaw/text host))
+                                     :user     (str/trim (seesaw/text user))
+                                     :password (String. (.getPassword ^javax.swing.JPasswordField password))
+                                     :port     (:osc-port @mixer/config)}]
+                       (mixer/configure! {:router-host (:host settings)
+                                          :router-user (:user settings)
+                                          :osc-enabled? true})
+                       (future
+                         (try
+                           (let [result (action settings say)]
+                             (when (and (:ok? result) (= action install/install!))
+                               ;; Wait for the first heartbeat, which proves the laptop hears the router.
+                               (loop [i 0]
+                                 (cond
+                                   (mixer/bridge-host) (say (str "The app hears the bridge at " (mixer/bridge-host) ". Setup is finished."))
+                                   (< i 40)            (do (Thread/sleep 200) (recur (inc i)))
+                                   :else               (say (str "The bridge runs, but no data reaches this computer yet. "
+                                                             "Check that the laptop is on the router's network, and allow "
+                                                             "the app in the macOS firewall."))))))
+                           (finally (reset! busy false)))))))
+        ^JFrame frame (seesaw/frame
+                  :title "Set Up Router" :on-close :dispose
+                  :content (mig/mig-panel
+                            :items [[(str "<html>Plug the A9 into the router's USB port. Type the router's address "
+                                          "and its admin password, then press Install.<br>You only do this once. "
+                                          "The router needs the Internet the first time.</html>") "span, wrap, width 460"]
+                                    ["Router address:" "align right"] [host "wrap"]
+                                    ["User:" "align right"] [user "wrap"]
+                                    ["Password:" "align right"] [password "wrap"]
+                                    [(seesaw/button :text "Install / Update"
+                                                    :listen [:action (fn [_] (run install/install!))])
+                                     "span, split 2, gaptop related"]
+                                    [(seesaw/button :text "Remove from Router"
+                                                    :listen [:action (fn [_] (run install/remove!))]) "wrap"]
+                                    [(seesaw/scrollable log) "span, grow, push"]]))]
+    (util/set-window-icon! frame)
+    (seesaw/pack! frame)
+    (.setLocationRelativeTo frame parent)
+    (seesaw/show! frame)))
+
 (defn- create-window
   []
   (let [cfg     @mixer/config
@@ -174,7 +232,7 @@
                         (timbre/debug t "Problem drawing mixer")))))
         usb     (seesaw/checkbox :text "Read A9 over USB" :selected? (:usb-enabled? cfg)
                                  :tip "Looks for a MIDI input named DJM and opens it when it appears.")
-        osc     (seesaw/checkbox :text "Listen for network bridge on OSC port" :selected? (:osc-enabled? cfg))
+        osc     (seesaw/checkbox :text "Listen for router bridge on OSC port" :selected? (:osc-enabled? cfg))
         port    (seesaw/spinner :model (seesaw/spinner-model (long (:osc-port cfg)) :from 1024 :to 65535))
         channel (seesaw/combobox :model (cons "Any" (range 1 17))
                                  :tip "Must match My Settings > MIDI > Channel on the mixer, or Any.")
@@ -184,13 +242,14 @@
                                        :osc-enabled? (seesaw/value osc)
                                        :osc-port     (long (seesaw/value port))
                                        :midi-channel (when (number? ch) ch)})))
+        setup   (seesaw/button :text "Set Up Router...")
         ^JFrame root (seesaw/frame :title "Mixer" :on-close :hide
                                    :size [820 :by 620]
                                    :content (seesaw/border-panel
                                              :center canvas
                                              :south (mig/mig-panel
                                                      :items [[usb "wrap"]
-                                                             [osc "split 2"] [port "wrap"]
+                                                             [osc "split 3"] [port] [setup "gapleft unrelated, wrap"]
                                                              ["MIDI channel:" "split 2"] [channel "wrap"]])))
         timer   (seesaw/timer (fn [_] (when (.isShowing root) (.repaint canvas)) nil) :delay 50)]
     (util/set-window-icon! root)
@@ -199,6 +258,7 @@
     (doseq [w [usb osc]] (seesaw/listen w :item-state-changed apply!))
     (seesaw/listen channel :action-performed apply!)
     (seesaw/listen port :state-changed apply!)
+    (seesaw/listen setup :action (fn [_] (router-dialog root)))
     (seesaw/listen root :window-closed (fn [_] (.stop ^javax.swing.Timer timer)))
     (.setLocationRelativeTo root nil)
     root))

@@ -1,197 +1,92 @@
 = Mixer Bridge on OpenWrt
 include::partial$PagePreamble.adoc[]
 
-The mixer bridge is a small Lua script that runs on an OpenWrt router.
-It reads MIDI from a DJM-A9 plugged into the router's USB port and sends it to Beat Link Trigger Ultimate as OSC.
-The laptop then needs no USB cable to the mixer.
-
-The script and its service files are in the app's source, in the `bridge/openwrt` folder:
-
-[horizontal]
-`djm-osc-bridge.lua`:: The bridge.
-`djm-osc-bridge.init`:: The service that starts it on boot and restarts it if it stops.
-`djm-osc-bridge.config`:: Where to send the data.
+Plug the DJM-A9 into an OpenWrt router and the app reads the mixer over the network, with no USB cable to the laptop.
+A small bridge on the router does the work.
+The app installs it for you, once.
 
 [#requirements]
-== Requirements
+== What You Need
 
 * A router running OpenWrt 22.03 or newer, with a USB port.
-* About 1 MB of free flash.
-* SSH access to the router as `root`.
-* The router and the laptop on the same network.
+* The router's admin password, the one you use in its web page (LuCI). The user is `root`.
+* SSH turned on in the router. It is on by default in OpenWrt.
+* The router connected to the Internet the first time only, to download three small packages (about 1 MB).
+* The laptop on the router's network.
 
-CPU load is tiny, so any router that runs OpenWrt is fast enough.
+[#setup]
+== Set Up, Once
 
-[#install-packages]
-== Step 1: Install the Packages
+. Plug the A9's USB port into the router's USB port and turn the mixer on.
+. In the app, open menu:Network[Mixer] and press btn:[Set Up Router...].
+. Check the router address. The app fills in `192.168.1.1`, the OpenWrt default, or the address of a bridge it already hears.
+. Type the router's password and press btn:[Install / Update].
 
-Connect to the router:
+The window shows each step.
+When it says "The app hears the bridge at ...", setup is finished.
 
-[source,sh]
-----
-ssh root@192.168.1.1
-----
+The app saves the router address and user.
+It does not save the password, since you don't need it again.
 
-Install the USB audio driver, Lua, and the Lua POSIX library.
-On OpenWrt 24.10 and older:
+[#daily-use]
+== Every Day After That
 
-[source,sh]
-----
-opkg update
-opkg install kmod-usb-audio lua luaposix
-----
+Nothing to do.
+Turn on the router and the mixer, start the app, and the Mixer window shows the A9.
 
-On OpenWrt 25 and newer, which use `apk`:
+* The bridge starts by itself when the router boots.
+* It reconnects by itself when you unplug and replug the mixer.
+* It sends to every computer on the router's network, so the laptop's address can change.
+* The status line in the Mixer window shows the router's address, for example "MIDI info from router 192.168.1.1".
 
-[source,sh]
-----
-apk update
-apk add kmod-usb-audio lua luaposix
-----
+[#changes]
+== Changing Something
 
-TIP: `opkg update` needs the router online once.
-If the router has no Internet, download the three `.ipk` files for your router model and OpenWrt version on another computer, copy them over with `scp`, and run `opkg install /tmp/*.ipk`.
+Changed the OSC port in the Mixer window:: Press btn:[Set Up Router...] and btn:[Install / Update] again, so the router sends to the new port.
 
-[#check-mixer]
-== Step 2: Check the Router Sees the Mixer
+New version of the app:: Same: press btn:[Install / Update] to copy the latest bridge.
 
-Turn the A9 on and plug its USB port into the router. Then run:
-
-[source,sh]
-----
-cat /proc/asound/cards
-ls /dev/snd/
-----
-
-You should see a line with `DJM-A9`, and a file named like `midiC0D0`.
-The number after `C` can differ.
-
-If there is no `midiC` file, see <<troubleshooting>>.
-
-[#copy-files]
-== Step 3: Copy the Files
-
-On the laptop, in the `bridge/openwrt` folder of the source:
-
-[source,sh]
-----
-scp djm-osc-bridge.lua    root@192.168.1.1:/usr/bin/djm-osc-bridge.lua
-scp djm-osc-bridge.init   root@192.168.1.1:/etc/init.d/djm-osc-bridge
-scp djm-osc-bridge.config root@192.168.1.1:/etc/config/djm-osc-bridge
-----
-
-If `scp` fails with a `sftp-server` error, add `-O` after `scp`.
-
-Then on the router:
-
-[source,sh]
-----
-chmod +x /usr/bin/djm-osc-bridge.lua /etc/init.d/djm-osc-bridge
-----
-
-[#set-target]
-== Step 4: Set Where to Send
-
-The bridge sends to the addresses in `/etc/config/djm-osc-bridge`.
-The default is `192.168.1.255`, the broadcast address of a `192.168.1.x` network.
-Broadcast reaches every laptop on that network, so the laptop's address can change.
-
-Find your network's broadcast address on the router:
-
-[source,sh]
-----
-ip -4 addr show br-lan
-----
-
-The `brd` value is the broadcast address.
-If the router's address is `10.0.0.1/24`, use `10.0.0.255`.
-
-To send to one laptop with a fixed IP instead, or to several separated by commas:
-
-[source,sh]
-----
-uci set djm-osc-bridge.main.targets='192.168.1.50'
-uci set djm-osc-bridge.main.port='9100'
-uci commit djm-osc-bridge
-----
-
-[#test]
-== Step 5: Test by Hand
-
-Run the bridge in the foreground with `-v`, which prints every message:
-
-[source,sh]
-----
-lua /usr/bin/djm-osc-bridge.lua 192.168.1.255 9100 -v
-----
-
-It prints `reading /dev/snd/midiC0D0`.
-Move a fader on the A9. Each move prints a line such as `cc 1 17 96`.
-On the laptop, open menu:Network[Mixer]. The status line turns green and reads "MIDI info from network bridge".
-
-Press kbd:[Ctrl+C] to stop.
-
-[#autostart]
-== Step 6: Start on Boot
-
-[source,sh]
-----
-/etc/init.d/djm-osc-bridge enable
-/etc/init.d/djm-osc-bridge start
-----
-
-The service starts at every boot.
-If the script stops, it restarts after 5 seconds.
-If the mixer is unplugged, the bridge keeps running and reconnects when it comes back.
-
-Useful commands:
-
-[source,sh]
-----
-/etc/init.d/djm-osc-bridge restart   # after changing the config
-/etc/init.d/djm-osc-bridge stop
-/etc/init.d/djm-osc-bridge disable   # no autostart
-logread -e djm-osc-bridge            # the bridge's log
-----
-
-[#app-settings]
-== Step 7: Settings in the App
-
-In menu:Network[Mixer], keep "Listen for network bridge on OSC port" on, with the same port as the router (default 9100).
-
-On macOS, if a firewall prompt asks whether to accept incoming connections for the app, choose Allow.
+Removing it:: Press btn:[Remove from Router]. The packages stay installed. Nothing else on the router changes.
 
 [#troubleshooting]
 == Troubleshooting
 
-No `midiC` file in `/dev/snd`::
-* Run `lsmod | grep snd`. You should see `snd_usb_audio`. If not, reinstall `kmod-usb-audio` and reboot.
-* Run `dmesg | tail -30` after plugging in. A `usb ... new high-speed USB device` line means the USB port works.
-* If the A9 appears in `/proc/asound/cards` but no `midiC` file appears, this router's kernel does not expose the A9's MIDI. Plug the A9 into the laptop instead.
+"Wrong password":: Use the password from the router's web page. On a brand-new OpenWrt router with no password set, leave the field empty.
 
-`module 'posix.fcntl' not found`:: Install `luaposix`.
+"No answer from that address":: Check the address on the router's label or in the laptop's network settings (the "router" or "gateway" address), and that the laptop is on the router's network.
 
-The bridge prints moves, but the app stays on "MIDI info not available"::
-* Check the laptop is on the same network as the broadcast address.
-* Check the port matches in the config and in the Mixer window.
-* Allow the app in the macOS firewall: System Settings > Network > Firewall > Options.
-* If the window says the port is in use, another program holds it. Pick another port on both sides.
+"The router refused SSH":: In the router's web page, open System > Administration > SSH Access, and turn on Dropbear on the LAN interface.
 
-The app says the bridge is running but the mixer is unplugged:: The router lost the USB connection. Check the cable. The bridge reconnects within 2 seconds.
+"The router could not download its packages":: Connect the router's WAN port to the Internet, then press btn:[Install / Update] again. This is needed only once.
 
-Bars move for some channels but not others:: Set the MIDI channel in the Mixer window to Any, or to the channel set on the mixer.
+"The router sees the mixer without a MIDI port":: This router's kernel does not support the A9's MIDI. Plug the A9 into the laptop instead.
 
-Buttons behave oddly:: Set My Settings > MIDI > Button Type to Toggle on the mixer.
+"No data reaches this computer yet":: Allow the app in the macOS firewall: System Settings > Network > Firewall > Options. Check the laptop is on the router's network, not on Wi-Fi from another router.
 
-[#uninstall]
-== Removing the Bridge
+[#manual]
+== Installing by Hand
+
+Use this only if the app can't reach the router over SSH.
+The bridge files are in the app's source, in `resources/bridge/openwrt`.
 
 [source,sh]
 ----
-/etc/init.d/djm-osc-bridge disable
-/etc/init.d/djm-osc-bridge stop
-rm /etc/init.d/djm-osc-bridge /usr/bin/djm-osc-bridge.lua /etc/config/djm-osc-bridge
+# On the router:
+opkg update && opkg install kmod-usb-audio lua luaposix   # OpenWrt 25+: apk update && apk add ...
+
+# On the laptop, in resources/bridge/openwrt:
+scp -O djm-osc-bridge.lua    root@192.168.1.1:/usr/bin/djm-osc-bridge.lua
+scp -O djm-osc-bridge.init   root@192.168.1.1:/etc/init.d/djm-osc-bridge
+scp -O djm-osc-bridge.config root@192.168.1.1:/etc/config/djm-osc-bridge
+
+# On the router:
+chmod +x /usr/bin/djm-osc-bridge.lua /etc/init.d/djm-osc-bridge
+/etc/init.d/djm-osc-bridge enable
+/etc/init.d/djm-osc-bridge start
 ----
+
+To test, run `lua /usr/bin/djm-osc-bridge.lua auto 9100 -v` and move a fader. Each move prints a line.
+The log is in `logread -e djm-osc-bridge`.
 
 [#osc-messages]
 == OSC Messages
