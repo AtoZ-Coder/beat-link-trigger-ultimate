@@ -1,7 +1,7 @@
 (ns beat-link-trigger.track-files
   "Reads track data (art, beat grid, cues, waveforms, song structure)
   stored as files, such as the sample tracks embedded in the app for
-  the simulator and overlay."
+  the simulator."
   (:require [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.util :as util]
             [clojure.edn :as edn])

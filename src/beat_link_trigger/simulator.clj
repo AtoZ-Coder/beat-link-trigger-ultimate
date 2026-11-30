@@ -203,7 +203,7 @@
 (defrecord SampleChoice [number signature]
   Object
   (toString [_]
-    (let [samples @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data)]
+    (let [samples @@(requiring-resolve 'beat-link-trigger.sim-data/sample-track-data)]
       (get-in samples [number :metadata :title]))))
 
 (defn- choose-simulator-player
@@ -219,7 +219,7 @@
   []
   (mapv (fn [[n data]]
           (SampleChoice. n (:signature data)))
-        @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data)))
+        @@(requiring-resolve 'beat-link-trigger.sim-data/sample-track-data)))
 
 (defn- handle-preview-press
   "Processes a mouse press over the waveform preview in a simulator

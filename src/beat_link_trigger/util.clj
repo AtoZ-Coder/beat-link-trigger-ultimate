@@ -130,11 +130,8 @@
   "A map from keywords identifying the kinds of files we work with to
   the filename extensions we create them with and require them to
   have."
-  {:configuration    "blt"
-   :trigger-export   "bltx"
-   :metadata-archive "blm"
-   :playlist         "csv"
-   :show             "bls"})
+  {:configuration  "blt"
+   :trigger-export "bltx"})
 
 (def ^:private file-extensions
   "A map from filename extensions we use to the corresponding keyword
@@ -614,9 +611,7 @@
   to use another means of exploring it."
   []
   (seesaw/alert (str "<html>A stack overflow occurred while trying to inspect your data. This probably means<br>"
-                     "that there is a cycle in the data which causes the inspector to loop forever.<br><br>"
-                     "If you want to inspect it, you will need to turn on the nREPL server with CIDER<br>"
-                     "handler, connect CIDER, and use cider-inspect to explore it interactively.")
+                     "that there is a cycle in the data which causes the inspector to loop forever.")
                 :title "Inspection Failed, Cycle in Data?" :type :error))
 
 (defn inspect-failed
@@ -644,7 +639,7 @@
   ([]
    (tracks-for-simulation false))
   ([phrases-required?]
-   (let [samples @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data)]
+   (let [samples @@(requiring-resolve 'beat-link-trigger.sim-data/sample-track-data)]
      (cond->> (keys samples)
        phrases-required?
        (filter (fn [entry] (get-in samples [entry :phrases])))))))
@@ -657,7 +652,7 @@
   `:phrases-required?`."
   [& {:keys [entry phrases-required?]}]
   (let [entry  (or entry (rand-nth (tracks-for-simulation phrases-required?)))
-        sample (get @@(requiring-resolve 'beat-link-trigger.overlay/sample-track-data) entry)]
+        sample (get @@(requiring-resolve 'beat-link-trigger.sim-data/sample-track-data) entry)]
     (merge (select-keys sample [:cue-list :metadata :preview :detail :signature])
            {:song-structure    (:phrases sample)
             :grid              (:beat-grid sample)

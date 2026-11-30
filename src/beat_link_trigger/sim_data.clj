@@ -1,9 +1,87 @@
 (ns beat-link-trigger.sim-data
   "Creates random beat and status objects for simulating expression
   calls, consistent with the simulated track when there is one."
-  (:require [beat-link-trigger.util :as util])
-  (:import [org.deepsymmetry.beatlink Beat]
-           [org.deepsymmetry.beatlink.data BeatGrid]))
+  (:require [beat-link-trigger.track-files :as track-files]
+            [beat-link-trigger.util :as util])
+  (:import [io.kaitai.struct ByteBufferKaitaiStream]
+           [org.deepsymmetry.beatlink Beat CdjStatus$TrackSourceSlot VirtualCdj]
+           [org.deepsymmetry.beatlink.data BeatGrid DataReference]
+           [org.deepsymmetry.cratedigger.pdb RekordboxAnlz$SongStructureTag]))
+
+;;; The sample tracks embedded in the app, used by the simulator.
+
+(defn format-source-slot
+  "Converts the Java enum value representing the slot from which a track
+  was loaded to a nice human-readable string."
+  [slot]
+  (util/case-enum slot
+    CdjStatus$TrackSourceSlot/NO_TRACK   "No Track"
+    CdjStatus$TrackSourceSlot/CD_SLOT    "CD Slot"
+    CdjStatus$TrackSourceSlot/SD_SLOT    "SD Slot"
+    CdjStatus$TrackSourceSlot/USB_SLOT   "USB Slot"
+    CdjStatus$TrackSourceSlot/COLLECTION "rekordbox"
+    "Unknown Slot"))
+
+(defn- reformat-sample-metadata
+  "Adjusts track metadata from the form stored in a show file to the
+  form used for simulation, for sample data purposes."
+  [metadata ^DataReference data-reference]
+  (-> metadata
+      (assoc :added (:data-added metadata)
+             :id (.-rekordboxId data-reference)
+             :slot (format-source-slot (.-slot data-reference))
+             :starting-tempo (/ (:tempo metadata) 100.0)
+             :type "rekordbox"
+             :year (+ (rand-int 100) 1920))
+      (dissoc :date-added :tempo)))
+
+(defn- read-edn-file
+  "Reads and parses an EDN file that is part of a sample track."
+  [^java.nio.file.Path track-root ^String file-name]
+  (let [path (.resolve track-root file-name)]
+     (when (java.nio.file.Files/isReadable path)
+       (track-files/read-edn-path path))))
+
+(defn- read-sample-track-internal
+  "Once we have obtained a proper path (dependent on if we are running
+  from a jar or the filesystem), reads the sample track data from it."
+  [player ^java.nio.file.Path path]
+  (let [ref (DataReference. player
+                            (rand-nth [CdjStatus$TrackSourceSlot/USB_SLOT CdjStatus$TrackSourceSlot/SD_SLOT])
+                            (inc (rand-int 3000)))]
+    {:art       (track-files/read-art path ref)
+     :beat-grid (track-files/read-beat-grid path ref)
+     :cue-list  (track-files/read-cue-list path)
+     :detail    (track-files/read-detail path ref)
+     :preview   (track-files/read-preview path ref)
+     :phrases   (when-let [raw-ss (track-files/read-song-structure path)]
+                  (RekordboxAnlz$SongStructureTag. (ByteBufferKaitaiStream. raw-ss)))
+     :metadata  (-> (read-edn-file path "metadata.edn")
+                    (reformat-sample-metadata ref))
+     :signature (read-edn-file path "signature.edn")}))
+
+(defn read-sample-track
+  "Reads the sample track data stored for the given player number."
+  [player]
+  (let [url (.getResource VirtualCdj (str "/beat_link_trigger/sampleTracks/" player))
+        uri (.toURI url)]
+    (if (= (.getScheme uri) "jar")
+      (let [^java.net.JarURLConnection conn (.openConnection url) ; Running from a jar, need to open a jar filesystem.
+            jar-file-path                   (java.nio.file.Paths/get (.toURI (.getJarFileURL conn)))
+            ^ClassLoader cl                 nil
+            entry-name                      (.getEntryName conn)]
+        (with-open [jar-filesystem (java.nio.file.FileSystems/newFileSystem jar-file-path cl)]
+          (read-sample-track-internal player (.getPath jar-filesystem entry-name (into-array String [])))))
+      ;; We are not running from a jar, and can build the path to the sample track directly.
+      (read-sample-track-internal player (java.nio.file.Paths/get uri)))))
+
+(def sample-track-data
+  "Holds the sample track data used by the simulator and simulated
+  expression calls when we can't go online. Delayed so we don't build it until the first
+  time it's needed."
+  (delay
+   (into {} (for [player (range 1 3)]
+              [player (read-sample-track player)]))))
 
 (defn- bpm-at-beat
   "Finds the actual track tempo at the specified beat, for use when

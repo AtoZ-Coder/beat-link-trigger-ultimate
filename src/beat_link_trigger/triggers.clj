@@ -1,8 +1,7 @@
 (ns beat-link-trigger.triggers
   "Implements the main window, displaying a list of triggers that send
   events in response to changes in CDJ states."
-  (:require [beat-link-trigger.carabiner :as carabiner]
-            [beat-link-trigger.palette :as palette]
+  (:require [beat-link-trigger.palette :as palette]
             [beat-link-trigger.connection :as connection]
             [beat-link-trigger.editors :as editors]
             [beat-link-trigger.expressions :as expressions]
@@ -14,11 +13,7 @@
             [beat-link-trigger.mixer-window :as mixer-window]
             [beat-link-trigger.mtc-window :as mtc-window]
             [beat-link-trigger.network-log :as network-log]
-            [beat-link-trigger.nrepl :as nrepl]
             [beat-link-trigger.players :as players]
-            [beat-link-trigger.playlist-writer :as writer]
-            [beat-link-trigger.overlay :as overlay]
-            [beat-link-trigger.track-loader :as track-loader]
             [beat-link-trigger.settings :as settings]
             [beat-link-trigger.simulator :as sim]
             [beat-link-trigger.sim-data :as sim-data]
@@ -26,7 +21,6 @@
             [beat-link-trigger.problems :as problems]
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
-            [beat-carabiner.core :as beat-carabiner]
             [clojure.java.browse]
             [clojure.set]
             [clojure.string]
@@ -262,18 +256,15 @@
   contains the map retrieved from the trigger `user-data` atom which
   is in the process of being updated, to save us from having to look
   it up again. If `real?` is passed with a falsy value, this is being
-  done because the user chose to simulate the MIDI message or function
-  call, so interaction with Carabiner and MIDI Clock are suppressed."
+  done because the user chose to simulate the trigger."
   ([trigger status data]
    (report-activation trigger status data true))
   ([trigger status data real?]
    (try
-     (let [{:keys [message osc-target osc-address start-stop]} (:value data)]
+     (let [{:keys [message osc-target osc-address]} (:value data)]
        (timbre/debug "Reporting activation:" message osc-target osc-address)
        (when (= "OSC" message)
          (osc-out/send! osc-target osc-address (int 1)))
-       (when (and real? (= message "Link") (carabiner/sync-triggers?) start-stop)
-         (beat-carabiner/start-transport))
        (run-trigger-function trigger :activation status (not real?)))
      (catch Exception e
        (timbre/error e "Problem reporting player activation.")))))
@@ -284,19 +275,15 @@
   contains the map retrieved from the trigger `user-data` atom which
   is in the process of being updated, to save us from having to look
   it up again. If `real?` is passed with a falsy value, this is being
-  done because the user chose to simulate the MIDI message or function
-  call, so interaction with Carabiner and MIDI Clock are suppressed."
+  done because the user chose to simulate the trigger."
   ([trigger status data]
    (report-deactivation trigger status data true))
   ([trigger status data real?]
    (try
-     (let [{:keys [message osc-target osc-address start-stop]} (:value data)]
+     (let [{:keys [message osc-target osc-address]} (:value data)]
        (timbre/debug "Reporting deactivation:" message osc-target osc-address)
        (when (= "OSC" message)
          (osc-out/send! osc-target osc-address (int 0)))
-       (when (and real? (= message "Link") (carabiner/sync-triggers?))
-         (beat-carabiner/unlock-tempo)
-         (when start-stop (beat-carabiner/stop-transport)))
        (run-trigger-function trigger :deactivation status (not real?)))
      (catch Exception e
        (timbre/error e "Problem reporting player deactivation.")))))
@@ -318,15 +305,7 @@
       (when-not (= tripped (:tripped old-data))
         (if tripped
           (report-activation trigger status updated)
-          (report-deactivation trigger status updated)))
-      (when (and tripped (= "Link" (:message (:value updated))))
-        (let [tempo (if-let [bpm-override (:use-fixed-sync-bpm @expression-globals)]
-                      (* (org.deepsymmetry.beatlink.Util/pitchToMultiplier (.getPitch status)) bpm-override)
-                      (.getEffectiveTempo status))]
-          (when (carabiner/sync-triggers?)
-            (if (beat-carabiner/valid-tempo? tempo)
-              (beat-carabiner/lock-tempo tempo)
-              (beat-carabiner/unlock-tempo)))))))
+          (report-deactivation trigger status updated)))))
   (when (some? status)
     (run-trigger-function trigger :tracked status false))
   (seesaw/repaint! (seesaw/select trigger [:#state])))
@@ -636,11 +615,12 @@
   {:creating true :playing false :tripped false :locals (atom {})})
 
 (defn translate-legacy-message
-  "Triggers saved before MIDI output was removed may use the Note, CC
-  or Clock message types. Those become OSC triggers with the default
-  target, so they keep working once an OSC target is set."
+  "Triggers saved before MIDI output and Ableton Link were removed may
+  use the Note, CC, Clock or Link message types. Those become OSC
+  triggers with the default target, so they keep working once an OSC
+  target is set."
   [m]
-  (if (#{"Note" "CC" "Clock"} (:message m))
+  (if (#{"Note" "CC" "Clock" "Link"} (:message m))
     (assoc m :message "OSC")
     m))
 
@@ -735,7 +715,7 @@
                           [(seesaw/label :id :status :text "Checking...")  "gap unrelated, span, wrap"]
 
                           ["Message:" "span 2, alignx trailing"]
-                          [(seesaw/combobox :id :message :model ["OSC" "Link" "Custom"]
+                          [(seesaw/combobox :id :message :model ["OSC" "Custom"]
                                             :listen [:item-state-changed cache-value])]
 
                           [(seesaw/text :id :osc-target :columns 14 :text "127.0.0.1:7000"
@@ -745,10 +725,6 @@
                                         :text (str "/blt/trigger/" index)
                                         :tip "OSC address. Sends 1 when the trigger activates, 0 when it deactivates."
                                         :paint (partial util/paint-placeholder "/address")) "hidemode 3"]
-                          [(seesaw/checkbox :id :bar :text "Align bars" :selected? true :visible? false
-                                            :listen [:state-changed cache-value]) "hidemode 3"]
-                          [(seesaw/checkbox :id :start-stop :text "Start/Stop" :selected? false :visible? false
-                                            :listen [:state-changed cache-value]) "hidemode 3"]
 
                           [(seesaw/label :id :enabled-label :text "Enabled:") "gap unrelated"]
                           [(seesaw/combobox :id :enabled :model ["Never" "On-Air" "Custom" "Always"]
@@ -852,29 +828,21 @@
                                         (cache-value field)
                                         (show-output-status panel))))
 
-     ;; Open an editor window if Custom is chosen for a message type and the activation expression is empty,
-     ;; and open the Carabiner Connection window if Link is chosen and there is no current connection.
-     ;; Also show the OSC fields when OSC is chosen, and the bar alignment and Link start/stop
-     ;; checkboxes when Link is chosen.
+     ;; Open an editor window if Custom is chosen for a message type and the activation expression is empty.
+     ;; Also show the OSC fields only when OSC is chosen.
      (let [message-menu (seesaw/select panel [:#message])]
        (seesaw/listen
         message-menu
         :action-performed (fn [_]
                             (let [choice                                     (seesaw/selection message-menu)
-                                  {:keys [osc-target osc-address bar start-stop]} (seesaw/group-by-id panel)]
+                                  {:keys [osc-target osc-address]} (seesaw/group-by-id panel)]
                               (when (and (= "Custom" choice)
                                          (not (:creating @(seesaw/user-data panel)))
                                          (empty? (get-in @(seesaw/user-data panel) [:expressions :activation])))
                                 (editors/show-trigger-editor :activation panel #(update-gear-icon panel gear)))
-                              (when (and (= "Link" choice)
-                                         (not (beat-carabiner/active?)))
-                                (carabiner/show-window @trigger-frame))
-                              (cond
-                                (= "OSC" choice)  (do (seesaw/show! [osc-target osc-address])
-                                                      (seesaw/hide! [bar start-stop]))
-                                (= "Link" choice) (do (seesaw/hide! [osc-target osc-address])
-                                                      (seesaw/show! [bar start-stop]))
-                                :else             (seesaw/hide! [osc-target osc-address bar start-stop]))
+                              (if (= "OSC" choice)
+                                (seesaw/show! [osc-target osc-address])
+                                (seesaw/hide! [osc-target osc-address]))
                               (seesaw/invoke-later (show-output-status panel))))))
 
      ;; If this trigger belongs to a show, record that fact.
@@ -900,18 +868,6 @@
                              (adjust-triggers))
                   :name "New Trigger"
                   :key "menu T")))
-
-(defonce ^{:private true
-           :doc "The menu action which opens the Carabiner configuration window."}
-  carabiner-action
-  (delay (seesaw/action :handler (fn [_] (carabiner/show-window @trigger-frame))
-                        :name "Ableton Link: Carabiner Connection")))
-
-(defonce ^{:private true
-           :doc "The menu action which opens the nREPL configuration window."}
-  nrepl-action
-  (delay (seesaw/action :handler (fn [_] (nrepl/show-window @trigger-frame))
-                        :name "nREPL: Clojure IDE Connection")))
 
 (defonce ^{:private true
            :doc     "The menu action which empties the Trigger list."}
@@ -1116,8 +1072,7 @@
 
 (defonce ^{:private true
            :doc     "Responds to beat packets and runs any registered beat
-  expressions, and performs beat alignment for any tripped triggers
-  that are assigned to Ableton Link."}
+  expressions."}
   beat-listener
   (reify BeatListener
     (newBeat [_this beat]
@@ -1134,10 +1089,6 @@
                                       (:master simulator))))
                            (and (neg? (:number selection))  ; For Any Player, make sure beat's from the tracked player.
                                 (= (get-in data [:last-match 1]) (.getDeviceNumber beat)))))
-              ;; Timing-critical alignment happens right here, before any user code runs.
-              (when (and (:tripped data) (= "Link" (:message value)) (carabiner/sync-triggers?))
-                (carabiner/beat-at-time (long (/ (.getTimestamp beat) 1000))
-                                        (when (:bar value) (.getBeatWithinBar beat))))
               ;; The user's Beat expression runs on the trigger's own lane, so a slow one
               ;; cannot delay beat delivery to other triggers.
               (when (get-in data [:expression-fns :beat])
@@ -1329,30 +1280,6 @@
     (seesaw/invoke-later (show-player-status-handler nil))))
 
 (defonce ^{:private true
-           :doc "The menu action which opens the Playlist Writer window."}
-  playlist-writer-action
-  (delay (seesaw/action :handler (fn [_]
-                                   (if (.isRunning virtual-cdj)
-                                     (writer/show-window @trigger-frame)
-                                     (seesaw/alert "Must be Online to show Playlist Writer window."
-                                                   :title "Beat Link Trigger is Offline" :type :error)))
-                        :name "Write Playlist" :enabled? false)))
-
-(defonce ^{:private true
-           :doc "The menu action which allows creation of a metadata archive from rekordbox media."}
-  archive-metadata-action
-  (delay (seesaw/action :handler (fn [_] (track-loader/create-metadata-archive @trigger-frame))
-                        :name "Archive Metadata" :enabled? true
-                        :tip "Summarize a rekordbox usb to a file for working with an Opus Quad.")))
-
-(defonce ^{:private true
-           :doc "The action which opens the OBS overlay web server window."}
-  overlay-server-action
-  (delay (seesaw/action :handler (fn [_]
-                                   (overlay/show-window @trigger-frame))
-                        :name "OBS Overlay Web Server" :enabled? true)))
-
-(defonce ^{:private true
            :doc "The menu action which opens a shallow playback simulator."}
   open-simulator-item
   (delay (let [item (seesaw/menu-item :visible? (not (util/online?)))]
@@ -1499,13 +1426,9 @@
                                                                  java.awt.event.ItemEvent/SELECTED))
                      (if (real-player?)
                        (actively-send-status)
-                       (do
-                         (carabiner/cancel-full-sync)
-                         (.setSendingStatus virtual-cdj false)))))
+                       (.setSendingStatus virtual-cdj false))))
     (seesaw/menubar :items [(seesaw/menu :text "File"
-                                         :items (concat [@save-action @save-as-action @load-action
-                                                         (seesaw/separator) @playlist-writer-action
-                                                         (seesaw/separator) @archive-metadata-action]
+                                         :items (concat [@save-action @save-as-action @load-action]
                                                         (menus/extra-file-actions quit settings)))
                             (seesaw/menu :text "Triggers"
                                          :items (concat [@new-trigger-action (seesaw/separator)]
@@ -1525,8 +1448,7 @@
                                                  (seesaw/action :handler (fn [_] (mtc-window/show-window))
                                                                 :name "MIDI Timecode Output")
                                                  (seesaw/action :handler (fn [_] (mixer-window/show-window))
-                                                                :name "Mixer")
-                                                 @carabiner-action @overlay-server-action @nrepl-action]
+                                                                :name "Mixer")]
                                          :id :network-menu)
                             (ui-scale/build-view-menu)
                             (menus/build-help-menu)])))
@@ -1642,10 +1564,6 @@
                        (if (delete-all-triggers false)
                          (do
                            (prefs/unregister-ui-change-callback theme-callback)
-                           (writer/close-window)
-                           (when (beat-carabiner/active?)
-                             (beat-carabiner/disconnect)
-                             (Thread/sleep 250)) ; Give any spawned daemon time to exit gracefully.
                            (menus/respond-to-quit-request true) ; In case it came from the OS
                            (System/exit 0))
                          (menus/respond-to-quit-request false)))
@@ -1665,7 +1583,6 @@
   []
   (seesaw/invoke-soon
    (try
-     (seesaw/config! @playlist-writer-action :enabled? (util/online?))
      (.setText (online-menu-item) (online-menu-name))
      (if (util/online?)
        (seesaw/hide! @open-simulator-item)

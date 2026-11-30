@@ -114,7 +114,6 @@ Each player’s waveform detail window will remember how you have sized and posi
 will find it configured the same way.
 If the window is already open when you click on the waveform in the Player Status window, it will simply be brought to the front if it was hidden.
 
-TIP: You can now also access waveform data (along with far more information than is displayed in the Player Status window) to build your own custom stream overlay using the xref:ObsOverlay.adoc[embedded overlay server].
 
 == Non-rekordbox Metadata
 

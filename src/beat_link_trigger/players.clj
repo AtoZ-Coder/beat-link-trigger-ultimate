@@ -12,7 +12,6 @@
             [clojure.core.async :as async :refer [<! >!!]]
             [clojure.java.io :as io]
             [clojure.string]
-            [seesaw.chooser :as chooser]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -25,7 +24,7 @@
             DeviceAnnouncement DeviceAnnouncementListener DeviceFinder DeviceUpdate
             LifecycleListener MediaDetailsListener VirtualCdj]
            [org.deepsymmetry.beatlink.data AlbumArt AlbumArtListener AnalysisTagFinder AnalysisTagListener
-            ArtFinder MetadataFinder MountListener OpusProvider SearchableItem SlotReference TimeFinder TrackMetadata
+            ArtFinder MetadataFinder MountListener SearchableItem SlotReference TimeFinder TrackMetadata
             TrackMetadataListener TrackPositionUpdate WaveformDetail WaveformDetailComponent WaveformFinder
             WaveformPreviewComponent]
            [jiconfont.icons.font_awesome FontAwesome]
@@ -93,12 +92,6 @@
   `ArtFinder`](https://deepsymmetry.org/beatlink/apidocs/org/deepsymmetry/beatlink/data/ArtFinder.html)
   singleton."
   (ArtFinder/getInstance))
-
-(def ^OpusProvider opus-provider
-  "A convenient reference to the [Beat Link
-  `OpusProvider`](https://deepsymmetry.org/beatlink/apidocs/org/deepsymmetry/beatlink/data/OpusProvider.html)
-  singleton."
-  (OpusProvider/getInstance))
 
 (defn- sending-status?
   "Checks whether we are currently sending status packets, which is
@@ -538,57 +531,6 @@
   "The number of USB slots present on the Opus Quad."
   3)
 
-(defn opus-slot-state
-  "Returns a tuple of the label text and tooltip, if any, to describe
-  the state of an Opus USB slot. Reclects whether there is even such a
-  slot, and if so, whether it is empty, or if we have a metadata
-  archive mounted for it."
-  [slot-number]
-  (if (> slot-number num-opus-usb-slots)
-                         ["" nil]
-                         (if-let [archive (.findArchive opus-provider slot-number)]
-                           (let [path (str (.getFileSystem archive))
-                                 file (io/file path)]
-                             [(.getName file) path])
-                           ["No metadata archive." nil])))
-
-(defn update-opus-slot-label
-  "Updates a JLabel to describes the metadata archive mounted for an Opus Quad slot, if any.
-  If we have a pathname for a mounted archive, sets the label text to
-  the filename part and the tooltip to the full path."
-  [slot-number label]
-  (let [[text tooltip] (opus-slot-state slot-number)]
-    (seesaw/text! label text)
-    (seesaw/config! label :tip tooltip)))
-
-(defn- mount-media
-  "Has the user choose a metadata archive, then attaches it for the
-  specified Opus Quad slot."
-  [slot-number label]
-  (when-let [file (chooser/choose-file @player-window :type "Attach Metadata Archive"
-                                       :all-files? false
-                                       :filters [["Beat Link Metadata Archive"
-                                                  [(util/extension-for-file-type :metadata-archive)]]])]
-    (.attachMetadataArchive opus-provider file slot-number)
-    (update-opus-slot-label slot-number label)))
-
-(defn- slot-popup
-  "Returns the actions that should be in a popup menu for a particular
-  player media slot. Arguments are the player number, slot
-  keyword (`:usb` or `:sd`), and the event triggering the popup."
-  [n _slot label e]
-  ;; Remotely loading tracks into players has been removed, so only the
-  ;; Opus Quad metadata archive actions remain.
-  (when (and (seesaw/config e :enabled?) (opus-quad?))
-    (filter identity
-            [(seesaw/action :handler (fn [_] (mount-media n label))
-                            :name "Attach Metadata Archive")
-             (when (.findArchive opus-provider n)
-               (seesaw/action :handler (fn [_]
-                                         (.attachMetadataArchive opus-provider nil n)
-                                         (update-opus-slot-label n label))
-                              :name "Remove Metadata Archive"))])))
-
 (defn- handle-preview-move
   "Mouse movement listener for a wave preview component; shows a tool
   tip with a cue/loop description if the mouse is hovering over the
@@ -618,7 +560,7 @@
   center needle, and the whole-track overview runs underneath. Returns
   the row and the information block."
   [s {:keys [player title-label artist-label big-tempo on-air beat time remain mood-label bank-label
-             usb-gear usb-label usb-name sd-gear sd-label sd-name art detail preview n]}]
+             usb-label usb-name sd-label sd-name art detail preview n]}]
   (let [gap        (scaled s 3)
         info-width (scaled s 236)
         name-wmax  (str "wmax " (scaled s 70))
@@ -637,8 +579,8 @@
                             [on-air "span, split 2"] [beat "aligny center, wrap"]
                             [time "span, split 2"] [remain "wrap"]
                             [mood-label "span, split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]
-                            [usb-gear "span, split 6, hidemode 3"] [usb-label ""] [usb-name name-wmax]
-                            [sd-gear "hidemode 3"] [sd-label (str "gapleft " (scaled s 8))]
+                            [usb-label "span, split 4"] [usb-name name-wmax]
+                            [sd-label (str "gapleft " (scaled s 8))]
                             [sd-name name-wmax]])
         wave-panel (mig/mig-panel
                     :background palette/black
@@ -690,21 +632,13 @@
         artist-label   (seesaw/label :text "" :font (Font. "sansserif" Font/PLAIN (scaled s 13))
                                      :foreground palette/light-blue)
         usb-name       (seesaw/label :id :usb-name :foreground palette/muted :font small-font
-                                     :text (if (opus-quad?)
-                                             (first (opus-slot-state n))
-                                             "Empty"))
-        usb-gear       (seesaw/button :id :usb-gear :icon (prefs/gear-icon false) :enabled? (opus-quad?)
-                                      :popup (partial slot-popup n :usb usb-name)
-                                      :visible? (and (opus-quad?) (<= n num-opus-usb-slots)))
+                                     :text (if (opus-quad?) "" "Empty"))
         usb-label      (seesaw/label :id :usb-label :foreground palette/muted :font small-font
                                      :text (if (opus-quad?)
                                              (if (> n num-opus-usb-slots) "" (str "USB " n ":"))
                                              "USB:"))
         sd-name        (seesaw/label :id :sd-name :foreground palette/muted :font small-font
                                      :text (if (opus-quad?) "" "Empty"))
-        sd-gear        (seesaw/button :id :sd-gear :icon (prefs/gear-icon false) :enabled? false
-                                      :popup (partial slot-popup n :sd sd-name)
-                                      :visible? false)
         sd-label       (seesaw/label :id :sd-label :foreground palette/muted :font small-font
                                      :text (if (opus-quad?) "" "SD:"))
         detail         (when @should-show-details (SharpWaveformDetailComponent. (int n)))
@@ -718,8 +652,8 @@
                                                  :artist-label artist-label :big-tempo big-tempo
                                                  :on-air on-air :beat beat :time time :remain remain
                                                  :mood-label mood-label :bank-label bank-label
-                                                 :usb-gear usb-gear :usb-label usb-label :usb-name usb-name
-                                                 :sd-gear sd-gear :sd-label sd-label :sd-name sd-name
+                                                 :usb-label usb-label :usb-name usb-name
+                                                 :sd-label sd-label :sd-name sd-name
                                                  :art art :detail detail :preview preview :n n})
         md-listener    (reify TrackMetadataListener
                          (metadataChanged [_this md-update]
@@ -739,30 +673,24 @@
         slot-elems     (fn [^SlotReference slot-reference]
                          (when (= n (.player slot-reference))
                            (util/case-enum (.slot slot-reference)
-                             CdjStatus$TrackSourceSlot/USB_SLOT [usb-gear usb-name]
-                             CdjStatus$TrackSourceSlot/SD_SLOT [sd-gear sd-name]
+                             CdjStatus$TrackSourceSlot/USB_SLOT usb-name
+                             CdjStatus$TrackSourceSlot/SD_SLOT sd-name
                              nil)))
         mount-listener (reify
                          MountListener
                          (mediaMounted [_this slot-reference]
-                           (let [[button label] (slot-elems slot-reference)]
-                             (when button
-                               (seesaw/invoke-later
-                                 (prefs/update-gear-button button true)
-                                 (seesaw/config! button :enabled? (opus-quad?))
-                                 (seesaw/config! label :text (media-description slot-reference))))))
+                           (when-let [label (slot-elems slot-reference)]
+                             (seesaw/invoke-later
+                               (seesaw/config! label :text (media-description slot-reference)))))
                          (mediaUnmounted [_this slot-reference]
-                           (let [[button label] (slot-elems slot-reference)]
-                             (when button
-                               (seesaw/invoke-soon
-                                 (prefs/update-gear-button button false)
-                                 (seesaw/config! button :enabled? false)
-                                 (seesaw/config! label :text "Empty")))))
+                           (when-let [label (slot-elems slot-reference)]
+                             (seesaw/invoke-soon
+                               (seesaw/config! label :text "Empty"))))
 
                          MediaDetailsListener
                          (detailsAvailable [_this details]
                            (let [slot-reference (.-slotReference details)
-                                 [_ label]      (slot-elems slot-reference)]
+                                 label          (slot-elems slot-reference)]
                              (when label
                                (seesaw/invoke-later
                                  (seesaw/config! label :text (media-description slot-reference)))))))]
@@ -779,21 +707,6 @@
                                                     (Integer/signum (.getWheelRotation e)))))]
                          (swap! detail-zooms assoc n zoom)
                          (.setScale ^SharpWaveformDetailComponent detail (int zoom))))))
-
-    ;; Show the slot track loading menus on ordinary mouse presses on the buttons too.
-    (seesaw/listen usb-gear
-                   :mouse-pressed (fn [e]
-                                    (let [popup (seesaw/popup :items (slot-popup n :usb usb-name e))]
-                                      (util/show-popup-from-button usb-gear popup e))))
-    (prefs/register-gear-button usb-gear)
-    (seesaw/listen sd-gear
-                   :mouse-pressed (fn [e]
-                                    (let [popup (seesaw/popup :items (slot-popup n :sd sd-name e))]
-                                      (util/show-popup-from-button sd-gear popup e))))
-    (prefs/register-gear-button sd-gear)
-
-    ;; Add the tooltip if needed for the metadata archive mounted in our USB slot.
-    (when (opus-quad?) (update-opus-slot-label n usb-name))
 
     ;; Show tooltips for cue/loop markers in the track preview.
     (seesaw/listen preview :mouse-moved (fn [e] (handle-preview-move preview e)))
