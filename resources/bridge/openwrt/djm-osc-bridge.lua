@@ -12,8 +12,9 @@
 --   /djm/status "ok" or "no-device", device name            (once a second)
 --
 -- Usage: djm-osc-bridge.lua TARGETS [PORT] [-v]
---   TARGETS  comma-separated IPv4 addresses, or a broadcast address
---            such as 192.168.1.255 to reach any laptop on the LAN.
+--   TARGETS  "auto" sends to the broadcast address of the router's LAN
+--            (br-lan), so any laptop on the LAN receives it with no
+--            setup. Or comma-separated IPv4 addresses.
 --   PORT     UDP port the app listens on. Default 9100.
 --   -v       print every message, for testing.
 
@@ -33,8 +34,19 @@ for i = 2, #arg do
   if arg[i] == "-v" then verbose = true else port = tonumber(arg[i]) or port end
 end
 
+-- The broadcast address of the LAN bridge, such as 192.168.1.255.
+local function lan_broadcast()
+  local p = io.popen("ip -4 addr show br-lan 2>/dev/null")
+  if not p then return nil end
+  local out = p:read("*a") or ""
+  p:close()
+  return out:match("brd%s+(%d+%.%d+%.%d+%.%d+)")
+end
+
 local targets = {}
-for ip in string.gmatch(targets_arg, "[^,%s]+") do
+for item in string.gmatch(targets_arg, "[^,%s]+") do
+  local ip = item
+  if ip == "auto" then ip = lan_broadcast() or "192.168.1.255" end
   targets[#targets + 1] = { family = socket.AF_INET, addr = ip, port = port }
 end
 
@@ -153,7 +165,9 @@ local function close_device()
   fd, device, status = nil, nil, nil
 end
 
-print("djm-osc-bridge: sending to " .. targets_arg .. " port " .. port)
+local shown = {}
+for _, t in ipairs(targets) do shown[#shown + 1] = t.addr end
+print("djm-osc-bridge: sending to " .. table.concat(shown, ",") .. " port " .. port)
 
 while true do
   local t = now_ms()

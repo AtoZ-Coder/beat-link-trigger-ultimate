@@ -31,7 +31,9 @@
   {:usb-enabled?  true
    :osc-enabled?  true
    :osc-port      9100
-   :midi-channel  nil})  ; nil listens on every MIDI channel
+   :midi-channel  nil    ; nil listens on every MIDI channel
+   :router-host   nil    ; where the bridge was installed, for Set Up Router
+   :router-user   "root"})
 
 (defonce ^{:doc "Mixer data settings, saved in the preferences under `:mixer`."}
   config
@@ -54,11 +56,12 @@
 (defn- handle-message
   "Applies one decoded MIDI channel message from either source."
   [source midi-channel number value type]
-  (when (= type :cc)
-    (swap! state (fn [s]
-                   (-> s
-                       (update :mixer codec/apply-cc (:midi-channel @config) midi-channel number value)
-                       (assoc :last-message-ms (now) :last-source source))))))
+  (let [f (case type :cc codec/apply-cc :note codec/apply-note nil)]
+    (when f
+      (swap! state (fn [s]
+                     (-> s
+                         (update :mixer f (:midi-channel @config) midi-channel number value)
+                         (assoc :last-message-ms (now) :last-source source)))))))
 
 ;; USB MIDI input.
 
@@ -141,6 +144,27 @@
 
 (defn- int-arg [x] (when (number? x) (long x)))
 
+(defonce ^{:private true :doc "Host names already turned into IP addresses."}
+  ip-cache
+  (atom {}))
+
+(defn- source-ip
+  "The IP address of the bridge that sent a message, for display."
+  [host]
+  (when host
+    (or (get @ip-cache host)
+        (let [ip (try (.getHostAddress (java.net.InetAddress/getByName host)) (catch Throwable _ host))]
+          (swap! ip-cache assoc host ip)
+          ip))))
+
+(defn bridge-host
+  "The IP address of the router bridge we hear from, or `nil` if none
+  sent a heartbeat recently."
+  []
+  (let [{:keys [bridge]} @state]
+    (when (and bridge (< (- (now) (:at bridge)) heartbeat-timeout-ms))
+      (:host bridge))))
+
 (defn- close-osc!
   []
   (when-let [{:keys [server]} @osc-server]
@@ -161,10 +185,11 @@
                 (let [[ch n v] (map int-arg args)]
                   (when (and ch n v) (handle-message :osc ch n v :note)))))
       (handle server "/djm/status"
-              (fn [{:keys [args]}]
+              (fn [{:keys [args src-host]}]
                 (swap! state assoc :bridge {:at     (now)
                                             :state  (str (first args))
-                                            :device (some-> (second args) str)})))
+                                            :device (some-> (second args) str)
+                                            :host   (source-ip src-host)})))
       (reset! osc-server {:server server :port port})
       (swap! state assoc :osc-error nil)
       (timbre/info "Listening for mixer bridge OSC on port" port))
@@ -224,11 +249,12 @@
       {:available? true :source :usb :text (str "MIDI info from USB: " usb)}
 
       (and bridge-fresh? (= "ok" (:state bridge)))
-      {:available? true :source :osc :text (str "MIDI info from network bridge"
-                                                (when (:device bridge) (str ": " (:device bridge))))}
+      {:available? true :source :osc :text (str "MIDI info from router " (:host bridge)
+                                                (when (seq (:device bridge)) (str ": " (:device bridge))))}
 
       bridge-fresh?
-      {:available? false :source nil :text "MIDI info not available. The bridge is running but the mixer is unplugged."}
+      {:available? false :source nil :text (str "MIDI info not available. Router " (:host bridge)
+                                                " is running the bridge, but the mixer is unplugged.")}
 
       osc-error
       {:available? false :source nil :text (str "MIDI info not available. " osc-error)}

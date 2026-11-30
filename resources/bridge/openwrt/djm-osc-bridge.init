@@ -1,7 +1,7 @@
 #!/bin/sh /etc/rc.common
 # procd service for the DJM OSC bridge. Install as /etc/init.d/djm-osc-bridge
-# Set the laptop address (or the LAN broadcast address) and port in
-# /etc/config/djm-osc-bridge.
+# Installed and configured by Beat Link Trigger Ultimate (Network > Mixer >
+# Set Up Router). Settings live in /etc/config/djm-osc-bridge.
 
 START=95
 USE_PROCD=1
@@ -9,7 +9,7 @@ USE_PROCD=1
 start_service() {
 	config_load djm-osc-bridge
 	local targets port
-	config_get targets main targets "192.168.1.255"
+	config_get targets main targets "auto"
 	config_get port main port "9100"
 	procd_open_instance
 	procd_set_param command /usr/bin/lua /usr/bin/djm-osc-bridge.lua "$targets" "$port"
