@@ -1,8 +1,9 @@
 (ns beat-link-trigger.problems-test
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
+            [beat-link-trigger.log-limit :as log-limit]
             [beat-link-trigger.problems :as problems]))
 
-(use-fixtures :each (fn [f] (problems/clear!) (f) (problems/clear!)))
+(use-fixtures :each (fn [f] (problems/clear!) (log-limit/reset-all!) (f) (problems/clear!)))
 
 (deftest records-and-counts
   (problems/record! "first")
@@ -39,3 +40,10 @@
   (problems/record! "x")
   (problems/clear!)
   (is (= {:count 0 :recent []} (problems/current))))
+
+(deftest repeats-are-counted-but-not-repeated
+  (dotimes [_ 100]
+    (problems/record! "same problem"))
+  (let [{:keys [count recent]} (problems/current)]
+    (is (= 100 count) "Every occurrence is counted")
+    (is (= ["same problem"] (map :summary recent)) "Only the first is shown within the window")))

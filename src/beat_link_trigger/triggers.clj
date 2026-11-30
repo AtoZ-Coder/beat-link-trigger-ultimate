@@ -8,6 +8,7 @@
             [beat-link-trigger.expressions :as expressions]
             [beat-link-trigger.help :as help]
             [beat-link-trigger.lanes :as lanes]
+            [beat-link-trigger.log-limit :as log-limit]
             [beat-link-trigger.logs :as logs]
             [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.menus :as menus]
@@ -1103,25 +1104,36 @@
       (when (instance? CdjStatus status)
         (let [^CdjStatus status status]
           (doseq [trigger (get-triggers)]
-            (try
-              (let [selection (get-in @(seesaw/user-data trigger) [:value :players])]
-                (when (matching-player-number? status trigger selection)
-                  (when-not (neg? (:number selection))
-                    (run-custom-enabled status trigger)) ; This was already done if Any Player is the selection
-                  (update-player-state trigger (.isPlaying status) (.isOnAir status) status)
-                  (update-status-label!
-                   trigger
-                   (fn []
-                     (try
-                       (let [status-label      (seesaw/select trigger [:#status])
-                             track-description (:track-description @(:locals @(seesaw/user-data trigger)))
-                             metadata-summary  (:metadata-summary @(:locals @(seesaw/user-data trigger)))]
-                         (seesaw/config! status-label :foreground (:valid-status-color @theme-colors))
-                         (seesaw/value! status-label (build-status-label status track-description metadata-summary)))
-                       (catch Throwable t
-                         (timbre/error t "Problem updating trigger status label")))))))
-              (catch Throwable t
-                (timbre/error t "Problem responding to Player status packet for a trigger.")))))))))
+            ;; Each trigger's work (including its Enabled, Tracked, Activation and
+            ;; Deactivation expressions and OSC sends) runs on the trigger's own
+            ;; lane, in packet order, so a slow one cannot delay status delivery
+            ;; to the other triggers or the rest of the app.
+            (when-not
+             (lanes/submit!
+              (lanes/lane-for trigger)
+              (fn []
+                (try
+                  (let [selection (get-in @(seesaw/user-data trigger) [:value :players])]
+                    (when (matching-player-number? status trigger selection)
+                      (when-not (neg? (:number selection))
+                        (run-custom-enabled status trigger)) ; This was already done if Any Player is the selection
+                      (update-player-state trigger (.isPlaying status) (.isOnAir status) status)
+                      (update-status-label!
+                       trigger
+                       (fn []
+                         (try
+                           (let [status-label      (seesaw/select trigger [:#status])
+                                 track-description (:track-description @(:locals @(seesaw/user-data trigger)))
+                                 metadata-summary  (:metadata-summary @(:locals @(seesaw/user-data trigger)))]
+                             (seesaw/config! status-label :foreground (:valid-status-color @theme-colors))
+                             (seesaw/value! status-label (build-status-label status track-description metadata-summary)))
+                           (catch Throwable t
+                             (timbre/error t "Problem updating trigger status label")))))))
+                  (catch Throwable t
+                    (log-limit/error! [::status-packet (System/identityHashCode trigger)] t
+                                      "Problem responding to Player status packet for a trigger.")))))
+              (problems/record! (str "Trigger " (editors/trigger-index trigger)
+                                     " is falling behind, skipped a status update.")))))))))
 
 (defonce ^{:private true
            :doc     "Responds to beat packets and runs any registered beat
@@ -1154,7 +1166,8 @@
                   (problems/record! (str "Beat expression of " (editors/triggers-editor-title :beat trigger false)
                                          " is falling behind, skipped a beat."))))))
           (catch Throwable t
-            (timbre/error t "Problem responding to beat packet for a trigger.")))))))
+            (log-limit/error! [::beat-packet (System/identityHashCode trigger)] t
+                              "Problem responding to beat packet for a trigger.")))))))
 
 (def ^Long offline-cooldown-ms
   "The amount of time to wait for things to stabilize after starting the
@@ -1740,7 +1753,11 @@
          (settings/run-online-actions @trigger-frame expression-globals)
          (catch Throwable t
            (problems/record! "Problem running the Came Online actions from Settings" t))))
-      (reset! connection/state :online))
+      (if interactive?
+        (reset! connection/state :online)
+        ;; A background reconnect only counts if the user did not choose
+        ;; to go offline while it was in progress.
+        (compare-and-set! connection/state :reconnecting :online)))
     (util/online?)))
 
 (defn start
@@ -1876,35 +1893,47 @@
   nothing if a reconnect loop is already running. Stops if the user
   unchecks Online."
   [was-online?]
-  (when (compare-and-set! reconnect-running? false true)
-    (reset! connection/state :reconnecting)
-    (set-online-menu-quietly true)
-    (future
-      (try
-        (when (some? was-online?)
-          (go-offline was-online?))
-        (when (nil? was-online?)
-          (when (util/online?) (go-offline true)))
-        (Thread/sleep offline-cooldown-ms)  ; Give things a chance to stabilize.
-        (seesaw/invoke-now (sim/close-all-simulators))
-        (let [online? (connection/reconnect-loop
-                       {:devices-present? (devices-present-fn)
-                        :try-online!      go-online-quietly
-                        :keep-trying?     #(= :reconnecting @connection/state)
-                        :sleep!           #(Thread/sleep (long %))})]
-          (if online?
-            (do
-              (timbre/info "Back online.")
-              (set-online-menu-quietly true)
-              (reflect-online-state)
-              (rebuild-all-device-status))
-            (timbre/info "Stopped trying to reconnect.")))
-        (catch Throwable t
-          (problems/record! "Problem reconnecting to the DJ Link network" t)
-          (reset! connection/state :offline)
-          (set-online-menu-quietly false))
-        (finally
-          (reset! reconnect-running? false))))))
+  (if-not (compare-and-set! reconnect-running? false true)
+    ;; A loop is already running. If the user unchecked and then rechecked
+    ;; Online, make sure it keeps trying rather than stopping.
+    (compare-and-set! connection/state :offline :reconnecting)
+    (do
+      (reset! connection/state :reconnecting)
+      (set-online-menu-quietly true)
+      (future
+        (try
+          (when (some? was-online?)
+            (go-offline was-online?))
+          (when (nil? was-online?)
+            (when (util/online?) (go-offline true)))
+          (Thread/sleep offline-cooldown-ms)  ; Give things a chance to stabilize.
+          (seesaw/invoke-now (sim/close-all-simulators))
+          (let [online? (connection/reconnect-loop
+                         {:devices-present? (devices-present-fn)
+                          :try-online!      go-online-quietly
+                          :keep-trying?     #(= :reconnecting @connection/state)
+                          :sleep!           #(Thread/sleep (long %))})]
+            (when (and online? (not= :online @connection/state))
+              ;; The user unchecked Online while we were connecting. Respect that.
+              (timbre/info "Went online, but the user chose to be offline meanwhile. Going offline.")
+              (go-offline true))
+            (if (and online? (= :online @connection/state))
+              (do
+                (timbre/info "Back online.")
+                (set-online-menu-quietly true)
+                (reflect-online-state)
+                (rebuild-all-device-status))
+              (timbre/info "Stopped trying to reconnect.")))
+          (catch Throwable t
+            ;; Never give up mid-show: unless the user chose to go offline,
+            ;; the finally clause below starts a fresh attempt.
+            (problems/record! "Problem reconnecting to the DJ Link network, trying again" t)
+            (try (Thread/sleep 1000) (catch InterruptedException _)))
+          (finally
+            (reset! reconnect-running? false)
+            ;; Online was rechecked just as this loop was giving up: start again.
+            (when (= :reconnecting @connection/state)
+              (start-reconnecting nil))))))))
 
 (defn go-online
   "Starts going online in the background. The Triggers window stays

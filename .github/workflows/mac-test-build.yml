@@ -133,12 +133,24 @@ jobs:
 
     - name: Build unsigned .pkg with jpackage
       run: |
-        jpackage --type pkg --name "$app_name" --input Input --main-jar beat-link-trigger.jar \
+        version="${app_version%.*}.${GITHUB_RUN_NUMBER}"
+        # Build the app first so we can adjust its Info.plist before packaging.
+        jpackage --type app-image --name "$app_name" --input Input --main-jar beat-link-trigger.jar \
                  --add-modules "$java_modules" --java-options "-XX:+UseZGC" \
                  --icon .github/resources/BeatLink.icns \
+                 --vendor "AtoZ-Coder" --copyright "Based on Beat Link Trigger by Deep Symmetry, LLC" \
+                 --mac-package-identifier "$app_identifier" --app-version "$version" \
+                 --dest app-image
+        plist="app-image/$app_name.app/Contents/Info.plist"
+        # Stop macOS App Nap from throttling timers and network handling when the
+        # app is in the background, which would make MIDI timecode jitter mid-show.
+        /usr/libexec/PlistBuddy -c "Add :NSAppSleepDisabled bool true" "$plist" \
+          || /usr/libexec/PlistBuddy -c "Set :NSAppSleepDisabled true" "$plist"
+        /usr/libexec/PlistBuddy -c "Print :NSAppSleepDisabled" "$plist"
+        jpackage --type pkg --name "$app_name" --app-image "app-image/$app_name.app" \
                  --description "Show monitoring and OSC for Pioneer DJ Link players" \
                  --vendor "AtoZ-Coder" --copyright "Based on Beat Link Trigger by Deep Symmetry, LLC" \
-                 --mac-package-identifier "$app_identifier" --app-version "${app_version%.*}.${GITHUB_RUN_NUMBER}" \
+                 --mac-package-identifier "$app_identifier" --app-version "$version" \
                  --dest dist
         pkg_name="Beat-Link-Trigger-Ultimate-${short_sha}-${{ matrix.label }}.pkg"
         mv dist/*.pkg "dist/$pkg_name"

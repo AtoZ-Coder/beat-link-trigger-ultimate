@@ -1,7 +1,8 @@
 (ns beat-link-trigger.core
   "Top level organization for starting up the interface, logging, and
   managing online presence."
-  (:require [beat-link-trigger.logs :as logs]
+  (:require [beat-link-trigger.keep-awake :as keep-awake]
+            [beat-link-trigger.logs :as logs]
             [beat-link-trigger.menus :as menus]
             [beat-link-trigger.mixer :as mixer]
             [beat-link-trigger.mtc-window :as mtc-window]
@@ -58,6 +59,7 @@
    (logs/init-logging)
    (network-log/install-appender)  ; Feed the Network Activity window.
    (timbre/info "Beat Link Trigger starting.")
+   (keep-awake/start!)  ; A sleeping Mac drops off the DJ Link network mid-show.
 
    ;; Set up a dynamic class loader so that users can add new jars or Maven dependencies for their
    ;; expression code at runtime.
