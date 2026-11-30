@@ -123,8 +123,9 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
                     final int blue = (bits >> 7) & 7;
                     final int key = (bits >> 7) & 0x1ff;
                     if (palette[key] == null) {
-                        // Channel order matches the beat-link renderer, so colors look the way users expect.
-                        palette[key] = new Color(red * 255 / 7, blue * 255 / 7, green * 255 / 7);
+                        // In the analysis data the red field holds the lows, the blue field the mids, and the
+                        // green field the highs. Draw them in a cool palette so the red needle always stands out.
+                        palette[key] = WaveformPaint.coolColor(red / 7f, blue / 7f, green / 7f);
                     }
                     color[i] = palette[key];
                 }

@@ -113,10 +113,10 @@ public class SharpWaveformPreviewComponent extends WaveformPreviewComponent {
                 backColor = new Color[count];
                 for (int i = 0; i < count; i++) {
                     back[i] = preview.segmentHeight(i, false);
-                    backColor[i] = preview.segmentColor(i, false);
+                    backColor[i] = WaveformPaint.coolColor(preview.segmentColor(i, false));
                     if (rgb) {
                         front[i] = preview.segmentHeight(i, true);
-                        frontColor[i] = preview.segmentColor(i, true);
+                        frontColor[i] = WaveformPaint.coolColor(preview.segmentColor(i, true));
                     }
                 }
             }

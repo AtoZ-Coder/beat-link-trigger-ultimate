@@ -128,7 +128,7 @@
                               (prefs/set-ui-theme dark?))))
 
        ;; Honor the user's preferred waveform style
-       (let [selected-style (get settings/wave-styles (:waveform-style preferences "RGB"))]
+       (let [selected-style (get settings/wave-styles (:waveform-style preferences "3-Band"))]
          (if selected-style
            (.setPreferredStyle (org.deepsymmetry.beatlink.data.WaveformFinder/getInstance) selected-style)
            (timbre/error "Unsupported :waveform-style found in preferences:" (:waveform-style preferences)))))
