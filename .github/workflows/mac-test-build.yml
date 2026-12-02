@@ -36,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-latest
+          - runner: macos-14
             label: Apple-Silicon
 
     steps:
@@ -64,6 +64,7 @@ jobs:
       uses: actions/setup-node@v4
       with:
         node-version: '20'
+        cache: 'npm'
 
     - name: Install Leiningen
       uses: DeLaGuardo/setup-clojure@13.2
