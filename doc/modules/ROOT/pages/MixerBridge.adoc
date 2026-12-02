@@ -57,6 +57,10 @@ Removing it:: Press btn:[Remove from Router]. The packages stay installed. Nothi
 
 "The router refused SSH":: In the router's web page, open System > Administration > SSH Access, and turn on Dropbear on the LAN interface.
 
+"opkg: not found" when installing by hand:: Your router runs OpenWrt 25 or newer, which uses `apk` instead of `opkg`. Use the command in <<manual>>, which picks the right one, or press btn:[Set Up Router...] in the app, which does the same.
+
+"This router has no package manager":: The router is not running OpenWrt. Run `cat /etc/openwrt_release` on it: if the file is missing, the bridge can't run there.
+
 "The router could not download its packages":: Connect the router's WAN port to the Internet, then press btn:[Install / Update] again. This is needed only once.
 
 "The router sees the mixer without a MIDI port":: This router's kernel does not support the A9's MIDI. Plug the A9 into the laptop instead.
@@ -72,7 +76,8 @@ The bridge files are in the app's source, in `resources/bridge/openwrt`.
 [source,sh]
 ----
 # On the router:
-opkg update && opkg install kmod-usb-audio lua luaposix   # OpenWrt 25+: apk update && apk add ...
+# Works on every OpenWrt version: OpenWrt 25 and newer use apk, older ones use opkg.
+if command -v apk >/dev/null; then apk update && apk add kmod-usb-audio lua luaposix; else opkg update && opkg install kmod-usb-audio lua luaposix; fi
 
 # On the laptop, in resources/bridge/openwrt:
 scp -O djm-osc-bridge.lua    root@192.168.1.1:/usr/bin/djm-osc-bridge.lua

@@ -29,8 +29,9 @@
        "\toption port '" (long port) "'\n"))
 
 (def package-script
-  "Installs whichever of the needed packages are missing, with opkg or
-  apk. Exits 3 when they can not be downloaded."
+  "Installs whichever of the needed packages are missing, with apk
+  (OpenWrt 25 and newer) or opkg (older OpenWrt). Exits 3 when they can
+  not be downloaded, 4 when the router has neither package manager."
   (str/join "\n"
             ["missing=''"
              "command -v lua >/dev/null 2>&1 || missing=\"$missing lua\""
@@ -38,8 +39,9 @@
              "[ -d /sys/module/snd_usb_audio ] || missing=\"$missing kmod-usb-audio\""
              "if [ -z \"$missing\" ]; then echo 'Packages already installed.'; exit 0; fi"
              "echo \"Installing:$missing\""
-             "if command -v apk >/dev/null 2>&1; then apk update && apk add $missing"
-             "else opkg update && opkg install $missing; fi || exit 3"
+             "if command -v apk >/dev/null 2>&1; then echo 'Using apk.'; apk update && apk add $missing || exit 3"
+             "elif command -v opkg >/dev/null 2>&1; then echo 'Using opkg.'; opkg update && opkg install $missing || exit 3"
+             "else echo 'No apk or opkg on this router.'; exit 4; fi"
              "[ -d /sys/module/snd_usb_audio ] || modprobe snd-usb-audio 2>/dev/null"
              "echo 'Packages installed.'"]))
 
@@ -128,7 +130,10 @@
       (progress "Connected. Checking packages (the first time this downloads about 1 MB)...")
       (let [{:keys [exit out]} (exec! @session "sh -s" package-script)]
         (when (seq out) (progress out))
-        (when-not (zero? exit)
+        (case (int exit)
+          0 nil
+          4 (throw (ex-info (str "This router has no package manager (apk or opkg), so it is probably not "
+                                 "running OpenWrt. The bridge needs OpenWrt 22.03 or newer.") {:handled true}))
           (throw (ex-info (str "The router could not download its packages. Connect the router to the "
                                "Internet once, then press Install again.") {:handled true}))))
       (progress "Copying the bridge...")
