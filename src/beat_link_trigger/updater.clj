@@ -11,16 +11,16 @@
             [clojure.string :as str]
             [seesaw.core :as seesaw]
             [taoensso.timbre :as timbre])
-  (:import [java.awt Desktop]
-           [java.io File]
+  (:import [java.awt Desktop Dimension KeyboardFocusManager Window]
+           [java.io File FileOutputStream InputStream]
            [java.net URI SocketException UnknownHostException]
            [java.net.http HttpClient HttpClient$Redirect HttpRequest HttpResponse$BodyHandlers
             HttpTimeoutException]
            [java.nio.channels UnresolvedAddressException]
-           [java.nio.file Files OpenOption StandardCopyOption StandardOpenOption]
+           [java.nio.file Files StandardCopyOption]
            [java.time Duration]
            [javax.net.ssl SSLException]
-           [javax.swing JDialog JProgressBar]))
+           [javax.swing JDialog JOptionPane JProgressBar]))
 
 (def ^:private release-url
   "Where the newest test build is published."
@@ -115,34 +115,107 @@
                   assets)
             :not-found)))))
 
-(defn- progress-dialog
-  "Creates a small window showing that a download is under way."
-  ^JDialog [parent text]
-  (let [bar    (doto (JProgressBar.) (.setIndeterminate true))
-        dialog (doto (JDialog.)
-                 (.setTitle dialog-title)
-                 (.setContentPane (seesaw/vertical-panel :border 12 :items [text bar])))]
+(defn- megabytes
+  [bytes]
+  (format "%.1f MB" (/ (double bytes) 1048576.0)))
+
+(defn- progress-text
+  [done total]
+  (if (and total (pos? total))
+    (str (megabytes done) " of " (megabytes total) "  (" (int (* 100 (/ (double done) total))) "%)")
+    (megabytes done)))
+
+(defn- progress-window
+  "Creates the download window: a status line, a bar showing how much
+  has arrived, and a button that cancels the download, then closes the
+  window once it is done. It is owned by the window the user was
+  working in, so it opens in front of it. Must be called on the Swing
+  thread. Returns a map of the parts the download updates."
+  [parent {:keys [name size]} cancelled]
+  (let [status (seesaw/label :text (str "Downloading " name))
+        detail (seesaw/label :text "Connecting to GitHub...")
+        bar    (doto (JProgressBar. 0 1000)
+                 (.setIndeterminate true)
+                 (.setStringPainted true)
+                 (.setString "Connecting...")
+                 (.setPreferredSize (Dimension. 420 22)))
+        button (seesaw/button :text "Cancel")
+        owner  (when (instance? Window parent) parent)
+        dialog (doto (JDialog. ^Window owner dialog-title java.awt.Dialog$ModalityType/MODELESS)
+                 (.setDefaultCloseOperation JDialog/DO_NOTHING_ON_CLOSE)
+                 (.setContentPane (seesaw/border-panel
+                                   :border 14 :vgap 8
+                                   :north (seesaw/vertical-panel :items [status detail])
+                                   :center bar
+                                   :south (seesaw/flow-panel :align :right :items [button]))))
+        parts  {:dialog dialog :status status :detail detail :bar bar :button button :size size}]
+    (seesaw/listen button :action (fn [_]
+                                    (if (= "Cancel" (seesaw/text button))
+                                      (do (reset! cancelled true)
+                                          (seesaw/config! detail :text "Cancelling..."))
+                                      (seesaw/dispose! dialog))))
+    (seesaw/listen dialog :window-closing (fn [_] (.doClick ^javax.swing.AbstractButton button)))
     (.pack dialog)
-    (.setLocationRelativeTo dialog parent)
-    dialog))
+    (.setLocationRelativeTo dialog owner)
+    (.setVisible dialog true)
+    (.toFront dialog)
+    parts))
+
+(defn- show-progress
+  "Updates the bar with how much of the installer has arrived."
+  [{:keys [^JProgressBar bar detail size]} done]
+  (seesaw/invoke-later
+   (when (and size (pos? size))
+     (.setIndeterminate bar false)
+     (.setValue bar (int (* 1000 (/ (double done) size)))))
+   (.setString bar (progress-text done size))
+   (seesaw/config! detail :text "Downloading from GitHub...")))
+
+(defn- finish-window
+  "Shows the final status in the download window and turns Cancel into Close."
+  [{:keys [^JProgressBar bar status detail button] :as parts} headline text error?]
+  (seesaw/invoke-later
+   (.setIndeterminate bar false)
+   (when-not error? (.setValue bar 1000))
+   (seesaw/config! status :text headline :foreground (when error? java.awt.Color/RED))
+   (seesaw/config! detail :text (str "<html>" (str/replace (str text) "\n" "<br>") "</html>"))
+   (seesaw/config! button :text "Close")
+   (.pack ^JDialog (:dialog parts))))
 
 (defn- download
-  "Downloads the installer to a temporary file, checking that GitHub
-  sent the whole thing. Writes to a partial file first so a dropped
-  connection never leaves a broken installer behind. Returns the
-  finished file."
-  ^File [{:keys [name url size]}]
+  "Downloads the installer to a temporary file, reporting progress as
+  it goes and stopping if `cancelled` becomes true. Writes to a partial
+  file first so a dropped connection never leaves a broken installer
+  behind, and checks GitHub sent the whole thing. Returns the finished
+  file."
+  ^File [{:keys [name url size]} on-progress cancelled]
   (let [dir     (doto (File. (System/getProperty "java.io.tmpdir") "blt-ultimate-update") (.mkdirs))
         target  (File. dir ^String name)
         partial (File. dir (str name ".part"))
-        opts    (into-array OpenOption [StandardOpenOption/CREATE StandardOpenOption/WRITE
-                                        StandardOpenOption/TRUNCATE_EXISTING])
         resp    (.send (client) (request url "application/octet-stream" 600)
-                       (HttpResponse$BodyHandlers/ofFile (.toPath partial) opts))
+                       (HttpResponse$BodyHandlers/ofInputStream))
         status  (.statusCode resp)]
-    (when (not= 200 status)
-      (.delete partial)
-      (throw (ex-info (str "GitHub answered with HTTP status " status ".") {:status status})))
+    (with-open [^InputStream in (.body resp)]
+      (when (not= 200 status)
+        (throw (ex-info (str "GitHub answered with HTTP status " status ".") {:status status})))
+      (try
+        (with-open [out (FileOutputStream. partial)]
+          (let [buffer (byte-array 65536)]
+            (loop [done 0 last-report 0]
+              (when @cancelled
+                (throw (ex-info "Download cancelled." {:cancelled true})))
+              (let [n (.read in buffer)]
+                (if (neg? n)
+                  (on-progress done)
+                  (let [done (+ done n)
+                        now  (System/currentTimeMillis)]
+                    (.write out buffer 0 n)
+                    (if (> (- now last-report) 100)
+                      (do (on-progress done) (recur done now))
+                      (recur done last-report))))))))
+        (catch Throwable t
+          (.delete partial)
+          (throw t))))
     (when (and (number? size) (not= (long size) (.length partial)))
       (.delete partial)
       (throw (ex-info (str "The download was incomplete (" (.length partial) " of " size " bytes).")
@@ -152,26 +225,43 @@
     target))
 
 (defn- download-and-open
-  "Downloads the installer and opens it, so macOS Installer takes over."
-  [parent {:keys [name] :as latest}]
-  (let [dialog (progress-dialog parent (str "Downloading " name " ..."))]
-    (seesaw/invoke-later (seesaw/show! dialog))
+  "Downloads the installer while showing its progress, then opens it so
+  macOS Installer takes over. Runs off the Swing thread."
+  [parent latest]
+  (let [cancelled (atom false)
+        parts     (let [p (promise)]
+                    (seesaw/invoke-now (deliver p (progress-window parent latest cancelled)))
+                    @p)]
     (try
-      (let [target (download latest)]
-        (seesaw/invoke-later (seesaw/dispose! dialog))
-        (.open (Desktop/getDesktop) target)
+      (let [target (download latest #(show-progress parts %) cancelled)]
+        (finish-window parts "Opening the installer..." "Download complete." false)
+        (try
+          (.open (Desktop/getDesktop) target)
+          (catch Throwable t
+            (throw (ex-info (str "Could not open the installer. It is saved at:\n" target)
+                            {:file target} t))))
         (timbre/info "Opened update installer" (str target))
-        (message parent (str "The installer is open.\n"
-                             "Quit Beat Link Trigger Ultimate, then finish the install.\n"
-                             "The new build starts the next time you open the app.")
-                 :info))
+        (finish-window parts "The installer is open."
+                       "Quit Beat Link Trigger Ultimate, then finish the install." false))
       (catch Throwable t
-        (seesaw/invoke-later (seesaw/dispose! dialog))
-        (timbre/error t "Unable to download update.")
-        (message parent (if (offline-error? t)
-                          "The internet connection dropped. Try again when you are online."
-                          (str "The download failed: " (.getMessage t)))
-                 :error)))))
+        (cond
+          (:cancelled (ex-data t))
+          (do (timbre/info "Update download cancelled.")
+              (seesaw/invoke-later (seesaw/dispose! (:dialog parts))))
+
+          (:file (ex-data t))
+          (do (timbre/error t "Unable to open update installer.")
+              (finish-window parts "The download finished, but the installer did not open."
+                             (str (.getMessage t) "\nOpen it from Finder to install.") true))
+
+          (offline-error? t)
+          (do (timbre/warn t "Update download lost its connection.")
+              (finish-window parts "Download failed."
+                             "The internet connection dropped. Try again when you are online." true))
+
+          :else
+          (do (timbre/error t "Unable to download or open update.")
+              (finish-window parts "Download failed." (str (.getMessage t)) true)))))))
 
 (defn- run-check
   [parent]
@@ -197,19 +287,19 @@
 
         :else
         (seesaw/invoke-later
-         (let [^JDialog ask (seesaw/dialog
-                             :title dialog-title :type :question :option-type :ok-cancel
-                             :content (str "A new build is available: " (:commit latest)
-                                           (when-let [d (day (:built latest))] (str ", built " d)) ".\n"
-                                           "This app is build "
-                                           (if mine
-                                             (str (:commit mine)
-                                                  (when-let [d (day (:built mine))] (str ", built " d)))
-                                             "unknown (run from source or built by hand)")
-                                           ".\n\nDownload and install it now?"))]
-           (.pack ask)
-           (.setLocationRelativeTo ask parent)
-           (when (= :success (seesaw/show! ask))
+         (let [text   (str "A new build is available: " (:commit latest)
+                           (when-let [d (day (:built latest))] (str ", built " d))
+                           (when-let [size (:size latest)] (str ", " (megabytes size)))
+                           ".\nThis app is build "
+                           (if mine
+                             (str (:commit mine)
+                                  (when-let [d (day (:built mine))] (str ", built " d)))
+                             "unknown (run from source or built by hand)")
+                           ".\n\nDownload and install it now?")
+               choice (JOptionPane/showOptionDialog
+                       parent text dialog-title JOptionPane/YES_NO_OPTION JOptionPane/QUESTION_MESSAGE
+                       nil (to-array ["Install" "Not Now"]) "Install")]
+           (when (= JOptionPane/YES_OPTION choice)
              (future (download-and-open parent latest)))))))
     (catch Throwable t
       (if (offline-error? t)
@@ -225,7 +315,9 @@
   the interface never stalls, and ignores repeat clicks while a check
   is under way."
   ([]
-   (check-for-updates nil))
+   ;; Remember the window the user picked the menu item from, so our
+   ;; dialogs open in front of it rather than behind.
+   (check-for-updates (.getActiveWindow (KeyboardFocusManager/getCurrentKeyboardFocusManager))))
   ([parent]
    (cond
      (not (apple-silicon-mac?))
