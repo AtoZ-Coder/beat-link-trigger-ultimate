@@ -787,7 +787,8 @@
   players on the network."
   []
   (let [^JLabel no-players (seesaw/label :text (no-player-text) :halign :center
-                                         :font (util/get-display-font :orbitron Font/PLAIN 16))]
+                                         :font (Font. Font/SANS_SERIF Font/PLAIN 15)
+                                         :foreground (Color. 0x8a93a0))]
     (.setBorder no-players (javax.swing.border.EmptyBorder. 10 10 10 10))
     no-players))
 
@@ -984,12 +985,12 @@
     (util/load-fonts)
     (let [^JPanel root  (JPanel. (java.awt.BorderLayout.))  ; Holds the player grid and A9 panel.
           a9-on         (atom (boolean (:a9-panel-shown? (prefs/get-preferences))))
-          a9-toggle     (seesaw/toggle :text "A9 Mixer" :selected? @a9-on
-                                       :tip "Show the DJM-A9 beside the waveforms.")
-          tab           (seesaw/border-panel :background Color/BLACK
-                                             :north (seesaw/flow-panel :align :left :background Color/BLACK
-                                                                       :items [a9-toggle])
-                                             :center root)
+          a9-toggle     (doto ^javax.swing.JToggleButton (seesaw/toggle :text "A9 Mixer" :selected? @a9-on
+                                             :tip "Show the DJM-A9 beside the waveforms.")
+                          (.putClientProperty "FlatLaf.style"
+                                              (str "arc: 6; background: #1c2026; foreground: #c9d0da;"
+                                                   "borderColor: #333a44; selectedBackground: #1f4f4a;"
+                                                   "selectedForeground: #ffffff")))
           no-players    (build-no-player-indicator)
           detail-zooms  (atom {})
           ;; The A9 panel sits on the right, shown only while mixer MIDI data arrives.
@@ -1028,7 +1029,8 @@
                                       :background Color/BLACK
                                       :center (seesaw/scrollable
                                                (players-present visible no-players columns)
-                                               :hscroll :as-needed :vscroll :as-needed)
+                                               :hscroll :as-needed :vscroll :as-needed
+                                               :border (javax.swing.BorderFactory/createEmptyBorder))
                                       :east a9-panel)
                                 java.awt.BorderLayout/CENTER)
                           (.revalidate root)
@@ -1118,7 +1120,13 @@
       (ui-scale/add-zoom-listener zoom-key (fn [_] (refresh!)))
       (seesaw/listen root :component-resized (fn [_] (.restart resize-timer)))
       (.start a9-timer)
-      (tabs/add! "Waveforms" tab)
+      (tabs/add! "Waveforms" root)
+      ;; The A9 button sits at the right end of the tab bar, shown only on this tab.
+      (.add ^JPanel @tabs/tools ^java.awt.Component a9-toggle (int 0))
+      (let [^javax.swing.JTabbedPane pane @tabs/pane]
+        (.addChangeListener pane (reify javax.swing.event.ChangeListener
+                                   (stateChanged [_this _]
+                                     (.setVisible ^java.awt.Component a9-toggle (= root (.getSelectedComponent pane)))))))
       (reset! player-window root))
     (catch Exception e
       (timbre/error e "Problem creating Waveforms tab."))))
