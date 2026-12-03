@@ -438,15 +438,10 @@
       (timbre/error e "Problem showing Trigger output status."))))
 
 (defn get-triggers
-  "Returns the list of triggers that currently exist. If `show` is
-  supplied, returns the triggers that belong to that show (if `show`
-  is supplied but `nil`, returns the triggers that exist independently
-  of any show)."
-  ([]
-   (when-let [frame @trigger-frame]
-     (seesaw/config (seesaw/select frame [:#triggers]) :items)))
-  ([show]
-   (filter #(= (:file show) (:show-file @(seesaw/user-data %))) (get-triggers))))
+  "Returns the list of triggers that currently exist."
+  []
+  (when-let [frame @trigger-frame]
+    (seesaw/config (seesaw/select frame [:#triggers]) :items)))
 
 (defn find-trigger
   "Returns the trigger with the matching UUID, if it exists."
@@ -455,8 +450,7 @@
 
 (defn- adjust-triggers
   "Called when a trigger is added or removed to restore the proper
-  alternation of background colors and identification of source shows.
-  Also resize the window if it still fits the screen, and update any
+  alternation of background colors and numbering. Also resize the window if it still fits the screen, and update any
   other user interface elements that might be affected. If the current
   dark mode state is known, it can be passed in to save a redundant
   lookup of that and the user preferences."
@@ -464,30 +458,11 @@
    (adjust-triggers (prefs/dark-mode?)))
   ([dark?]
    (swap! theme-colors assoc :valid-status-color (if dark? palette/light-blue palette/blue))
-   (when (seq (get-triggers))
-     (loop [triggers       (get-triggers)
-            trigger-index  1
-            show-hue       nil
-            last-show-file nil]
-       (let [trigger         (first triggers)
-             remaining       (rest triggers)
-             ^File show-file (:show-file @(seesaw/user-data trigger))
-             show-hue        (if (= show-file last-show-file)
-                               show-hue ; Either let show explicitly set hue, or rotate through color wheel
-                               (or (:show-hue @(seesaw/user-data trigger)) (mod (+ (or show-hue 0.0) 62.5) 360.0)))]
-         (seesaw/config! trigger :background (util/trigger-color trigger-index show-hue dark?))
-         (seesaw/config! (seesaw/select trigger [:#index]) :text (str trigger-index "."))
-         (if (= show-file last-show-file)
-           (seesaw/config! (seesaw/select trigger [:#from-show]) :visible? false)
-           (seesaw/config! (seesaw/select trigger [:#from-show]) :visible? true
-                           :text (str "Triggers from Show " (util/trim-extension (.getPath show-file)) ":")))
-         (doseq [editor (vals (:expression-editors @(seesaw/user-data trigger)))]
-           (editors/retitle editor))
-         (when (seq remaining)
-           (recur remaining
-                  (inc trigger-index)
-                  show-hue
-                  show-file)))))
+   (doseq [[trigger-index trigger] (map vector (iterate inc 1) (get-triggers))]
+     (seesaw/config! trigger :background (util/trigger-color trigger-index dark?))
+     (seesaw/config! (seesaw/select trigger [:#index]) :text (str trigger-index "."))
+     (doseq [editor (vals (:expression-editors @(seesaw/user-data trigger)))]
+       (editors/retitle editor)))
    (let [^JFrame frame @trigger-frame]
      (when (< 100 (- (.height (.getBounds (.getGraphicsConfiguration frame)))
                      (.height (.getBounds frame))))
@@ -556,7 +531,7 @@
   [force? trigger]
   (when (close-trigger-editors? force? trigger)
     (run-trigger-function trigger :shutdown nil true)
-    (seesaw/selection! (seesaw/select trigger [:#enabled]) "Never")  ; Ensures any clock thread stops.
+    (seesaw/selection! (seesaw/select trigger [:#enabled]) "Never")
     true))
 
 (defn delete-trigger
@@ -581,16 +556,16 @@
 (declare update-global-expression-icons)
 
 (defn- delete-all-triggers
-  "Closes any global expression editors, then removes all non-show
+  "Closes any global expression editors, then removes all
   triggers, running their own shutdown functions, and finally runs the
   global offline (if we were online) and shutdown functions. If
   `force?` is true, editor windows will be closed even if they have
   unsaved changes, otherwise the user will be given a chance to cancel
   the operation. Returns truthy if the trigger was actually deleted."
   [force?]
-  (when (and (every? (partial close-trigger-editors? force?) (get-triggers nil))
+  (when (and (every? (partial close-trigger-editors? force?) (get-triggers))
              (every? (partial editors/close-editor? force?) (vals (:expression-editors @trigger-prefs))))
-    (doseq [trigger (get-triggers nil)]
+    (doseq [trigger (get-triggers)]
       (delete-trigger true trigger))
     (when (util/online?) (run-global-function :offline))
     (run-global-function :shutdown)
@@ -690,21 +665,14 @@
   If `index` is supplied, it is the initial index to assign the
   trigger (so exceptions logged during load can be meaningful),
   otherwise 1 is assumed (and will get renumbered by
-  `adjust-triggers`).
-
-  If `show` is supplied, the trigger is being created as a raw trigger
-  belonging to the specified show."
+  `adjust-triggers`)."
   ([]
    (create-trigger-row nil 1))
   ([m index]
-   (create-trigger-row m index nil))
-  ([m index show]
    (let [gear    (seesaw/button :id :gear :icon (seesaw/icon (prefs/gear-icon false)))
          panel   (mig/mig-panel
                   :id :panel
-                  :items [[(seesaw/label :id :from-show :text "Triggers from no Show." :visible? false :halign :center)
-                           "hidemode 3, span, grow, wrap unrelated"]
-                          [(seesaw/label :id :index :text (str index ".") :user-data (random-uuid)) "align right"]
+                  :items [[(seesaw/label :id :index :text (str index ".") :user-data (random-uuid)) "align right"]
                           [(seesaw/text :id :comment :paint (partial util/paint-placeholder "Comment"))
                            "span, grow, wrap"]
 
@@ -786,8 +754,7 @@
          popup-fn       (fn [_] (concat (editor-actions)
                                         [(seesaw/separator) (seesaw/menu :text "Simulate" :items (sim-actions))
                                          inspect-action (seesaw/separator) import-action export-action]
-                                        (when (or (:show-file @(seesaw/user-data panel))
-                                                  (> (count (get-triggers nil)) 1))
+                                        (when (> (count (get-triggers)) 1)
                                           [delete-action])))]
 
      ;; Create our contextual menu and make it available both as a right click on the whole row, and as a normal
@@ -846,9 +813,6 @@
                                 (seesaw/hide! [osc-target osc-address]))
                               (seesaw/invoke-later (show-output-status panel))))))
 
-     ;; If this trigger belongs to a show, record that fact.
-     (when show (swap! (seesaw/user-data panel) assoc :show-file (:file show)))
-
      (when (some? m) ; If there was a map passed to us to recreate our content, apply it now
        (load-trigger-from-map panel m gear))
      (swap! (seesaw/user-data panel) dissoc :creating)
@@ -858,14 +822,12 @@
      panel)))
 
 (defonce ^{:private true
-           :doc     "The menu action which adds a new Trigger to the end of the list of non-show triggers."}
+           :doc     "The menu action which adds a new Trigger to the end of the list of triggers."}
   new-trigger-action
   (delay
    (seesaw/action :handler (fn [_]
                              (seesaw/config! (seesaw/select @trigger-frame [:#triggers])
-                                             :items (concat (get-triggers nil) [(create-trigger-row)]
-                                                            (filter #(some? (:show-file @(seesaw/user-data %)))
-                                                                    (get-triggers))))
+                                             :items (concat (get-triggers) [(create-trigger-row)]))
                              (adjust-triggers))
                   :name "New Trigger"
                   :key "menu T")))
@@ -896,7 +858,7 @@
   "Organizes the portions of a trigger which are saved or exported."
   [trigger]
   (-> (seesaw/value trigger)
-             (dissoc :status :channel-label :enabled-label :index :from-show)
+             (dissoc :status :channel-label :enabled-label :index)
              (merge (when-let [exprs (:expressions @(seesaw/user-data trigger))]
                       {:expressions exprs}))))
 
@@ -916,19 +878,11 @@
             (seesaw/alert (str "<html>Unable to Export.<br><br>" e)
                           :title "Problem Writing File" :type :error)))))))
 
-(defn trigger-configuration-for-show
-  "Returns the list of trigger configurations for all triggers belonging
-  to the specified show, so they can be saved along with the show when
-  that is being saved."
-  [show]
-  (vec (for [trigger (get-triggers show)]
-         (format-trigger trigger))))
-
 (defn- trigger-configuration
   "Returns the current Trigger window configuration, so it can be
   saved and recreated."
   []
-  (trigger-configuration-for-show nil))
+  (mapv format-trigger (get-triggers)))
 
 (defn- save-triggers-to-preferences
   "Saves the current Trigger window configuration to the application
@@ -973,18 +927,16 @@
   "Called after loading the triggers from a file or the preferences to
   see if there were problems parsing any of the custom expressions. If
   so, reports that to the user and clears the warning flags."
-  ([]
-   (check-for-parse-error nil))
-  ([show]
-   (let [failed (filter identity (for [trigger (get-triggers show)]
-                                   (when (:expression-load-error @(seesaw/user-data trigger))
-                                     (swap! (seesaw/user-data trigger) dissoc :expression-load-error)
-                                     (editors/trigger-index trigger))))]
-     (when (seq failed)
-       (seesaw/alert (str "<html>Unable to use an expression for Trigger "
-                          (clojure.string/join ", " failed) ".<br><br>"
-                          "Check the log file for details.")
-                     :title "Exception during Clojure evaluation" :type :error)))))
+  []
+  (let [failed (filter identity (for [trigger (get-triggers)]
+                                  (when (:expression-load-error @(seesaw/user-data trigger))
+                                    (swap! (seesaw/user-data trigger) dissoc :expression-load-error)
+                                    (editors/trigger-index trigger))))]
+    (when (seq failed)
+      (seesaw/alert (str "<html>Unable to use an expression for Trigger "
+                         (clojure.string/join ", " failed) ".<br><br>"
+                         "Check the log file for details.")
+                    :title "Exception during Clojure evaluation" :type :error))))
 
 (defonce ^{:private true
            :doc "The menu action which loads the configuration from a user-specified file."}
@@ -1176,8 +1128,7 @@
 
 (defn- import-trigger
   "Replaces the content of a single trigger with a previously exported
-  version, preserving the trigger's relationship to its parent show,
-  if it has one."
+  version."
   [trigger]
   (let [extension (util/extension-for-file-type :trigger-export)]
     (when-let [file (chooser/choose-file
@@ -1187,10 +1138,8 @@
                                (chooser/file-filter "All files" (constantly true))])]
       (try
         (cleanup-trigger true trigger)
-        (let [m    (prefs/read-file :beat-link-trigger-export file)
-              show (:show-file @(seesaw/user-data trigger))]
-          (load-trigger-from-map trigger (translate-custom-enabled (:item m)))
-          (when show (swap! (seesaw/user-data trigger) assoc :show-file show)))
+        (let [m (prefs/read-file :beat-link-trigger-export file)]
+          (load-trigger-from-map trigger (translate-custom-enabled (:item m))))
         (catch Exception e
           (timbre/error e "Problem importing" file)
           (seesaw/alert (str "<html>Unable to Import.<br><br>" e)
