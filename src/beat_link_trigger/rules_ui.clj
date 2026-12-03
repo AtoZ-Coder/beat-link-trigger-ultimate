@@ -407,24 +407,26 @@
         house-l  (seesaw/label)
         unsaved  (seesaw/label :text "unsaved" :foreground palette/amber)
         lock     (seesaw/checkbox :text "Lock rules")
-        save-b   (seesaw/button :text "Save")
-        save-as  (seesaw/button :text "Save As…")
-        export-b (seesaw/button :text "Export…")
-        import-b (seesaw/button :text "Import…")
+        save-b   (seesaw/menu-item :text "Save")
+        save-as  (seesaw/menu-item :text "Save As…")
+        export-b (seesaw/menu-item :text "Export…")
+        import-b (seesaw/menu-item :text "Import…")
+        set-menu (seesaw/popup :items [save-b save-as (seesaw/separator) export-b import-b])
+        set-b    (seesaw/button :text "Set ▾" :tip "Save, export or import the DJ set")
         new-h    (seesaw/button :text "+ House rule")
         new-d    (seesaw/button :text "+ DJ rule")
         ^JComponent panel (mig/mig-panel
-                  :constraints ["fillx, insets 6 8 6 8"]
-                  :items [[(seesaw/label :text "<html><b>Rules</b></html>") "split, span"]
-                          [house-l "gapleft 12"] ["DJ set:" "gapleft 18"] [sets ""] [unsaved ""]
-                          [save-b ""] [save-as ""] [export-b ""] [import-b ""] [lock "gapleft push, wrap"]
+                  :constraints ["fillx, insets 10 12 6 12"]
+                  :items [[(seesaw/label :text "<html><b>Rules</b></html>"
+                                         :tip "Rules send OSC and Avolites commands to IP:port or the targets in Network > Tempo Out.")
+                           "split, span"]
+                          [house-l "gapleft 12"] ["DJ set:" "gapleft 18"] [sets ""] [unsaved ""] [set-b ""]
+                          [new-h "gapleft 18"] [new-d ""]
+                          [(seesaw/button :text "Log" :tip "The last 50 things rules sent"
+                                          :listen [:action-performed (fn [_] (show-log))]) ""]
+                          [lock "gapleft push, wrap"]
                           [rows "span, growx, wrap"]
-                          [new-h "split, span"] [new-d ""]
-                          [(seesaw/button :text "Rule Log" :listen [:action-performed (fn [_] (show-log))]) ""]
-                          [(seesaw/label :foreground palette/muted
-                                         :text "Rules send OSC and Avolites commands to the targets saved in Network > Tempo Out.")
-                           "gapleft 12, wrap"]
-                          [(seesaw/label :text "<html><b>Code triggers</b></html>") "span, gaptop 8"]])
+                          [(seesaw/label :text "<html><b>Code triggers</b></html>") "span, gaptop 10"]])
         refresh! (fn []
                    (let [{:keys [house dj set-name locked?] :as c} @engine/config
                          names (sort (keys (:sets c)))]
@@ -461,6 +463,7 @@
     (seesaw/listen save-as :action-performed (fn [_] (save-as! panel)))
     (seesaw/listen export-b :action-performed (fn [_] (export-set! panel)))
     (seesaw/listen import-b :action-performed (fn [_] (import-set! panel)))
+    (seesaw/listen set-b :action-performed (fn [_] (.show ^JPopupMenu set-menu set-b 0 (.getHeight set-b))))
     (seesaw/listen new-h :action-performed (fn [_] (edit-rule! :house nil)))
     (seesaw/listen new-d :action-performed (fn [_] (edit-rule! :dj nil)))
     (seesaw/timer (fn [_]

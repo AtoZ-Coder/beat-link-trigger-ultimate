@@ -23,10 +23,10 @@
 
 (defonce ^{:private true :doc "Saves settings shortly after the last edit, not on every keystroke."}
   save-timer
-  (delay (doto (Timer. 500 (fn [_]
-                             (try (prefs/update-preferences assoc :tempo-out @tempo-out/config)
-                                  (catch Throwable t (timbre/error t "Problem saving Tempo Out settings")))))
-           (.setRepeats false))))
+  (delay (seesaw/timer (fn [_]
+                         (try (prefs/update-preferences assoc :tempo-out @tempo-out/config)
+                              (catch Throwable t (timbre/error t "Problem saving Tempo Out settings"))))
+                       :delay 500 :repeats? false :start? false)))
 
 (defn- change-config!
   "Applies `f` to the settings, then saves them soon."
@@ -102,7 +102,9 @@
         model      (DefaultListModel.)
         targets    (seesaw/listbox :model model)
         add-kind   (seesaw/combobox :model (map :label tempo-out/kinds))
-        add-btn    (seesaw/button :text "Add")
+        add-btn    (seesaw/button :text "Add…")
+        empty-l    (seesaw/label :foreground palette/muted
+                                 :text "<html>No targets yet. Pick the software, press Add…<br>and type its name and IP:port.</html>")
         remove-btn (seesaw/button :text "Remove")
         ;; Editor for the selected target.
         name-f     (seesaw/text :columns 16)
@@ -138,6 +140,7 @@
         reload-list (fn [select-id]
                       (.clear model)
                       (doseq [t (:targets @tempo-out/config)] (.addElement model (:id t)))
+                      (seesaw/config! empty-l :visible? (.isEmpty model))
                       (when select-id (seesaw/selection! targets select-id)))
         show-target (fn []
                       (reset! loading? true)
@@ -188,12 +191,14 @@
                          (.repaint ^JList targets))))
         ^JFrame root (seesaw/frame :title "Tempo Out" :on-close :hide
                                    :content (mig/mig-panel
+                                             :constraints ["insets 12 16 12 16, hidemode 3"]
                                              :items [[enabled "split 3"] ["   Source:" ""] [source "wrap"]
                                                      [bpm-label "span, gaptop 6, gapbottom 6, wrap"]
-                                                     ["Targets" "span, wrap"]
-                                                     [(seesaw/scrollable targets :hscroll :never) "w 380!, h 240!, top"]
-                                                     [editor "top, wrap"]
-                                                     [add-kind "split 3"] [add-btn ""] [remove-btn "wrap"]]))
+                                                     ["Targets" "split 4"] [add-kind "gapleft 12"] [add-btn ""]
+                                                     [remove-btn "wrap"]
+                                                     [(seesaw/scrollable targets :hscroll :never) "w 380!, h 200!, top"]
+                                                     [empty-l "top, wrap"]
+                                                     [editor "top, wrap"]]))
         timer      (seesaw/timer (fn [_]
                                    (let [[text color] (source-text)]
                                      (seesaw/config! bpm-label :text text :foreground color))
@@ -213,10 +218,22 @@
     (seesaw/listen targets :selection (fn [_] (show-target) (check)))
     (seesaw/listen add-btn :action-performed
                    (fn [_]
-                     (let [{:keys [kind label]} (nth tempo-out/kinds (.getSelectedIndex ^javax.swing.JComboBox add-kind))
-                           t                    (tempo-out/new-target kind label)]
-                       (change-config! update :targets conj t)
-                       (reload-list (:id t)))))
+                     (let [{:keys [kind label port]} (nth tempo-out/kinds (.getSelectedIndex ^javax.swing.JComboBox add-kind))
+                           n  (seesaw/text :text label :columns 18)
+                           hp (seesaw/text :text (str "192.168.1.50:" port) :columns 18)
+                           ok (= :success (seesaw/show! (seesaw/pack! (seesaw/dialog
+                                                                       :parent root :title (str "Add " label)
+                                                                       :option-type :ok-cancel
+                                                                       :content (mig/mig-panel :items [["Name:" "align right"] [n "wrap"]
+                                                                                                       ["IP:port:" "align right"] [hp ""]])))))
+                           host-port (str/trim (seesaw/text hp))]
+                       (when ok
+                         (if (osc-out/parse-target host-port)
+                           (let [t (assoc (tempo-out/new-target kind (str/trim (seesaw/text n))) :host-port host-port)]
+                             (change-config! update :targets conj t)
+                             (reload-list (:id t))
+                             (seesaw/pack! root))
+                           (seesaw/alert root (str "\"" host-port "\" is not an IP:port like 192.168.1.50:7000.")))))))
     (seesaw/listen remove-btn :action-performed
                    (fn [_]
                      (when-let [t (selected)]
