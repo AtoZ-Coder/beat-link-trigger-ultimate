@@ -14,7 +14,7 @@
             [taoensso.timbre :as timbre])
   (:import [java.text SimpleDateFormat]
            [java.util Date]
-           [javax.swing JComponent JFrame JOptionPane JPopupMenu Timer]))
+           [javax.swing BorderFactory JComponent JFrame JOptionPane JPopupMenu Timer]))
 
 (defn- esc [s] (-> (str s) (str/replace "&" "&amp;") (str/replace "<" "&lt;") (str/replace ">" "&gt;")))
 
@@ -122,7 +122,13 @@
             [(seesaw/button :text "−" :listen [:action-performed (fn [_] (remove!))])])))
 
 (defn- row-panel [items]
-  (mig/mig-panel :constraints ["insets 0"] :items (map (fn [x] [x ""]) items)))
+  ;; A text first item is a field label: fixed width so the controls line up.
+  (mig/mig-panel :constraints ["insets 3 0 3 0"]
+                 :items (map-indexed (fn [i x] [x (if (and (zero? i) (string? x)) "w 64!" "")]) items)))
+
+(defn- header [html]
+  (seesaw/label :text (str "<html>" html "</html>") :font "SansSerif-PLAIN-15"
+                :border (BorderFactory/createEmptyBorder 16 0 4 0)))
 
 (defn edit-rule!
   "Opens the editor for `rule` in `layer` (`:house` or `:dj`), or for a
@@ -130,7 +136,7 @@
   [layer rule]
   (let [draft    (atom (or rule (rules/new-rule)))
         ticks    (atom [])
-        ^JComponent body (seesaw/vertical-panel)
+        ^JComponent body (seesaw/vertical-panel :border (BorderFactory/createEmptyBorder 12 16 12 16))
         problems (seesaw/label :text " " :foreground palette/red)
         now-l    (seesaw/label :text " ")
         save-b   (seesaw/button :text "Save")
@@ -191,7 +197,7 @@
                                [(seesaw/label :foreground palette/muted
                                               :text (if moment "Fires once when this happens while the conditions hold."
                                                         "Starts when all conditions are true, ends when any is false."))]))
-                   (seesaw/label :text "<html><font color='#FF9B23'><b>WHEN</b></font> all of these are true</html>")
+                   (header "<font color='#FF9B23'><b>WHEN</b></font> all of these are true")
                    (row-panel ["Player:" (combo [[:any "Any player"] [:master "Master"] [1 "Player 1"] [2 "Player 2"]
                                                  [3 "Player 3"] [4 "Player 4"]]
                                                 (:player d) #((set-in! [:player]) (constantly %)))])]
@@ -204,12 +210,11 @@
                                   :listen [:action-performed (fn [_] (swap! draft update :conditions conj
                                                                             (rules/new-condition :title))
                                                                (@rebuild!))])
-                   (seesaw/label :text "<html><font color='#FF9B23'><b>THEN</b></font> sent when the rule fires</html>")]
+                   (header "<font color='#FF9B23'><b>THEN</b></font> sent when the rule fires")]
                   (actions [:then])
-                  [(seesaw/label :text (str "<html><font color='#FF9B23'><b>AT END</b></font> "
+                  [(header (str "<font color='#FF9B23'><b>AT END</b></font> "
                                             (if moment "sent after the time below, or when the track stops"
-                                                "sent when the rule stops being true, or its player goes offline")
-                                            "</html>"))
+                                                "sent when the rule stops being true, or its player goes offline")))
                    (row-panel (concat
                                [(combo [[:undo "Undo THEN (numbers back to 0, playbacks released)"]
                                         [:actions "These actions"] [:none "Nothing"]]
@@ -256,7 +261,8 @@
     (seesaw/config! frame :content
                     (seesaw/border-panel
                      :center (seesaw/scrollable (seesaw/border-panel :north body) :hscroll :as-needed)
-                     :south (mig/mig-panel :items [[now-l "span, wrap"]
+                     :south (mig/mig-panel :constraints ["insets 8 16 12 16, fillx"]
+                                           :items [[now-l "span, wrap"]
                                                    [problems "span, growx, wrap"]
                                                    [test-t ""] [test-e ""]
                                                    [(seesaw/button :text "Cancel"
@@ -264,7 +270,9 @@
                                                     "gapleft push"]
                                                    [save-b ""]])))
     (util/set-window-icon! frame)
-    (.setSize frame 1000 700)
+    (.setDefaultButton (.getRootPane frame) save-b)
+    (.pack frame)
+    (.setSize frame (max 760 (min 1000 (.getWidth frame))) (min 760 (+ 40 (.getHeight frame))))
     (.setLocationRelativeTo frame nil)
     (seesaw/show! frame)))
 
@@ -429,8 +437,11 @@
                      (seesaw/value! lock locked?)
                      (doseq [b [save-b save-as import-b new-h new-d]] (seesaw/config! b :enabled? (not locked?)))
                      (reset! lights {})
-                     (seesaw/config! rows :items (concat (map #(rule-row :house % locked? lights) house)
-                                                         (map #(rule-row :dj % locked? lights) dj)))
+                     (seesaw/config! rows :items (or (seq (concat (map #(rule-row :house % locked? lights) house)
+                                                                   (map #(rule-row :dj % locked? lights) dj)))
+                                                     [(seesaw/label :foreground palette/muted
+                                                                    :border (BorderFactory/createEmptyBorder 6 8 6 8)
+                                                                    :text "No rules yet. Add a House rule (always on) or a DJ rule (saved in the DJ set).")]))
                      (.revalidate panel)))]
     (refresh!)
     (add-watch engine/config ::section (fn [_ _ old new] (when (not= old new) (seesaw/invoke-later (refresh!)))))
