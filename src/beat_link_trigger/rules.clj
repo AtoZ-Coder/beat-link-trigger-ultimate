@@ -106,14 +106,23 @@
 
 ;;; Checking a rule before it may run.
 
+(defn direct-target?
+  "True when `t` is typed as `host:port` instead of naming a saved target.
+  A numeric host must be a real IPv4 address."
+  [t]
+  (boolean (when-let [{:keys [host]} (osc-out/parse-target (str t))]
+             (or (not (re-matches #"[\d.]+" host))
+                 (let [parts (str/split host #"\.")]
+                   (and (= 4 (count parts)) (every? #(<= 0 (parse-long %) 255) parts)))))))
+
 (defn- check-action
   "Problems with one action. `targets` maps target names to their kind."
   [where {:keys [type target address value-type value playback level]} targets]
-  (let [kind (get targets target)]
+  (let [kind (or (get targets target) (when (direct-target? target) :osc))]
     (concat
      (cond
-       (str/blank? (str target)) [(str where ": pick a target.")]
-       (nil? kind)               [(str where ": target \"" target "\" doesn't exist. Add it in Network > Tempo Out.")]
+       (str/blank? (str target)) [(str where ": pick a target, or type an IP:port like 192.168.1.50:7000.")]
+       (nil? kind)               [(str where ": target \"" target "\" doesn't exist. Type an IP:port like 192.168.1.50:7000, or add it in Network > Tempo Out.")]
        (and (= type :osc) (= kind :titan))
        [(str where ": \"" target "\" is an Avolites Titan, it can't take OSC.")]
        (and (not= type :osc) (not= kind :titan))

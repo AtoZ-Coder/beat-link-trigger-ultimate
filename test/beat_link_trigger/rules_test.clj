@@ -102,3 +102,10 @@
        (clojure.string/join " " (map second (rules/summary (assoc song-rule :fires :moment
                                                                    :event {:type :hot-cue :n 3}))))
        "AT hot cue C WHEN Any player, Track title is \"Strobe Anthem\", On-Air, Playing THEN Resolume")))
+
+(deftest typed-targets
+  (is (rules/direct-target? "192.168.1.50:7000"))
+  (is (rules/direct-target? "localhost:9000"))
+  (is (not (rules/direct-target? "192.168.1.300:7000")))
+  (is (not (rules/direct-target? "192.168.1.50")))
+  (is (not (rules/direct-target? "Resolume"))))

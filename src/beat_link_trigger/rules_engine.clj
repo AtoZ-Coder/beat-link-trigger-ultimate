@@ -65,7 +65,9 @@
   []
   (into {} (map (juxt :name :kind)) (:targets @tempo-out/config)))
 
-(defn- target-named [n] (first (filter #(= n (:name %)) (:targets @tempo-out/config))))
+(defn- target-named [n]
+  (or (first (filter #(= n (:name %)) (:targets @tempo-out/config)))
+      (when (rules/direct-target? n) {:name n :kind :osc :host-port n})))
 
 ;;; Sending.
 

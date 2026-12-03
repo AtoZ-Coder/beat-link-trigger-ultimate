@@ -114,9 +114,10 @@
                 :titan-release [" playback" (text-field (:playback a) 5 #(set-val! assoc :playback (number-or-text %)))]
                 [])]
     (concat [(combo rules/action-types (:type a) #(reshape! (constantly (rules/new-action % (:target a)))))
-             (let [c (seesaw/combobox :model (if (seq names) names [""]))]
+             (let [c (seesaw/combobox :model (if (seq names) names [""]) :editable? true
+                                       :tip "Pick a saved target, or type an IP:port like 192.168.1.50:7000")]
                (seesaw/selection! c (str (:target a)))
-               (seesaw/listen c :action-performed (fn [_] (set-val! assoc :target (seesaw/selection c))))
+               (seesaw/listen c :action-performed (fn [_] (set-val! assoc :target (str/trim (str (seesaw/selection c))))))
                c)]
             items
             [(seesaw/button :text "−" :listen [:action-performed (fn [_] (remove!))])])))
