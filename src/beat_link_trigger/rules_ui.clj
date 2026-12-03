@@ -10,6 +10,7 @@
             [beat-link-trigger.util :as util]
             [clojure.string :as str]
             [seesaw.chooser :as chooser]
+            [beat-link-trigger.tabs :as tabs]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -327,12 +328,11 @@
 
 (defonce ^:private log-window (atom nil))
 
-(defn show-log
-  "Opens the Rule Log window: the last 50 things rules sent."
+(defn create-log-tab!
+  "Builds the Rule Log tab, once: the last 50 things rules sent. Call
+  on the Swing thread."
   []
-  (seesaw/invoke-later
-   (try
-     (let [^JFrame f (or @log-window
+  (or @log-window
                          (let [area (seesaw/text :multi-line? true :editable? false :font "Monospaced-PLAIN-12")
                                fmt  (SimpleDateFormat. "HH:mm:ss")
                                f    (seesaw/frame :title "Rule Log" :on-close :hide
@@ -354,9 +354,15 @@
                            (util/set-window-icon! f)
                            (seesaw/config! area :rows 16 :columns 80)
                            (ui-scale/fit-window! f :rule-log {:min-w 360 :min-h 200})
-                           (reset! log-window f)))]
-       (seesaw/show! f)
-       (.toFront f))
+                           (reset! log-window (tabs/adopt! "Rule Log" f)))))
+
+(defn show-log
+  "Shows the Rule Log tab, creating it the first time."
+  []
+  (seesaw/invoke-later
+   (try
+     (create-log-tab!)
+     (tabs/select! "Rule Log")
      (catch Throwable t (timbre/error t "Problem opening Rule Log")))))
 
 ;;; Rule sets.

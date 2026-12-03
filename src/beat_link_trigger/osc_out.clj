@@ -89,11 +89,14 @@
            (.setDaemon true)
            (.start))))
 
-(defn send!
-  "Sends an OSC message with `args` to `address` at the `host:port`
-  `target-text`. Returns `true` if sent. Logs and returns `false` on
-  any problem, never throws."
-  [target-text address & args]
+(defonce ^{:doc "The newest message [[send!]] tried, as `{:at millis
+  :target t :address a :args args :ok? sent?}`, for the status bar."}
+  last-sent
+  (atom nil))
+
+(defn- send-now!
+  "Does the work of [[send!]]."
+  [target-text address args]
   (try
     (if-let [target (parse-target target-text)]
       (if (valid-address? address)
@@ -106,3 +109,12 @@
     (catch Throwable t
       (log-limit/error! [::send target-text address] t (str "Problem sending OSC to " target-text " " address))
       false)))
+
+(defn send!
+  "Sends an OSC message with `args` to `address` at the `host:port`
+  `target-text`. Returns `true` if sent. Logs and returns `false` on
+  any problem, never throws."
+  [target-text address & args]
+  (let [ok? (send-now! target-text address args)]
+    (reset! last-sent {:at (System/currentTimeMillis) :target target-text :address address :args args :ok? ok?})
+    ok?))

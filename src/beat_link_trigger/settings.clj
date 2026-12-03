@@ -2,10 +2,10 @@
   "Provides the user interface for configuring some Beat Link Trigger
   preferences."
   (:require [beat-link-trigger.ui-scale :as ui-scale]
-            [beat-link-trigger.players :as players]
             [beat-link-trigger.prefs :as prefs]
             [clojure.set :as set]
             [clojure.string :as str]
+            [beat-link-trigger.tabs :as tabs]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -38,8 +38,7 @@
 (defn- create-window
   "Builds an interface in which the user can adjust preferences."
   []
-  (seesaw/invoke-later
-    (let [^JFrame root   (seesaw/frame :title "Beat Link Trigger Settings" :on-close :dispose :resizable? true)
+  (let [^JFrame root   (seesaw/frame :title "Beat Link Trigger Settings" :on-close :dispose :resizable? true)
           defaults       (prefs/get-preferences)
           settings-panel (mig/mig-panel
                           :constraints ["insets 16 20 16 20"]
@@ -73,37 +72,23 @@
                                                                  (let [style (get wave-styles (seesaw/value e))]
                                                                    (prefs/update-preferences assoc :waveform-style (seesaw/value e))
                                                                    (.setPreferredStyle waveform-finder style))))])
-                                   "wrap 24"]
-
-                                  ["When Going Online:" "span, align center, wrap unrelated"]
-
-                                  [""]
-                                  [(seesaw/checkbox :id :player-status :text "Show Player Status?"
-                                                    :selected? (:show-player-status defaults)
-                                                    :listen [:action (fn [e]
-                                                                       (prefs/update-preferences assoc :show-player-status (seesaw/value e)))])
                                    "wrap"]])]
       (reset! settings-window root)
       (seesaw/listen root :window-closed (fn [_] (reset! settings-window nil)))
       (seesaw/config! root :content settings-panel)
       (ui-scale/fit-window! root :settings {:min-w 320 :min-h 200})
-      root)))
+      root))
+
+(defn create-tab!
+  "Builds the Settings tab, once. Call on the Swing thread."
+  []
+  (locking settings-window
+    (when-not @settings-window
+      (tabs/adopt! "Settings" (create-window)))))
 
 (defn show-dialog
-  "Displays an interface in whcih the user can adjust preferences."
+  "Shows the Settings tab, creating it the first time."
   []
   (seesaw/invoke-later
-   (locking settings-window
-     (when-not @settings-window (create-window))
-     (seesaw/invoke-later
-      (when-let [^JFrame window @settings-window]
-        (seesaw/show! window)
-        (.toFront window))))))
-
-(defn run-online-actions
-  "Performs the actions the user has specified should happen when BLT
-  goes online."
-  [trigger-frame expression-globals]
-  (let [preferences (prefs/get-preferences)]
-    (when (:show-player-status preferences)
-      (players/show-window trigger-frame expression-globals))))
+   (create-tab!)
+   (tabs/select! "Settings")))

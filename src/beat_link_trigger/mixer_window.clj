@@ -9,6 +9,7 @@
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.util :as util]
             [clojure.string :as str]
+            [beat-link-trigger.tabs :as tabs]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -253,7 +254,7 @@
                                                      :items [[usb "wrap"]
                                                              [osc "split 3"] [port] [setup "gapleft unrelated, wrap"]
                                                              ["MIDI channel:" "split 2"] [channel "wrap"]])))
-        timer   (seesaw/timer (fn [_] (when (.isShowing root) (.repaint canvas)) nil) :delay 50)]
+        timer   (seesaw/timer (fn [_] (when (.isShowing canvas) (.repaint canvas)) nil) :delay 50)]
     (util/set-window-icon! root)
     (seesaw/selection! channel (or (:midi-channel cfg) "Any"))
     (doseq [w [usb osc]] (seesaw/listen w :item-state-changed apply!))
@@ -264,13 +265,17 @@
     (ui-scale/fit-window! root :mixer-window {:min-w 520 :min-h 420 :default-w 820 :default-h 620})
     root))
 
+(defn create-tab!
+  "Builds the Mixer tab, once. Call on the Swing thread."
+  []
+  (or @window (reset! window (tabs/adopt! "Mixer" (create-window)))))
+
 (defn show-window
-  "Opens the Mixer window, creating it the first time."
+  "Shows the Mixer tab, creating it the first time."
   []
   (seesaw/invoke-later
    (try
-     (let [^JFrame frame (or @window (reset! window (create-window)))]
-       (seesaw/show! frame)
-       (.toFront frame))
+     (create-tab!)
+     (tabs/select! "Mixer")
      (catch Throwable t
        (timbre/error t "Problem opening Mixer window")))))

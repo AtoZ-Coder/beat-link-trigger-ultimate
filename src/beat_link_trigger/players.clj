@@ -7,6 +7,7 @@
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.simulator :as simulator]
+            [beat-link-trigger.tabs :as tabs]
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [clojure.core.async :as async :refer [<! >!!]]
@@ -19,7 +20,7 @@
            [java.awt Color Dimension Font Graphics2D RenderingHints]
            [java.awt.event MouseEvent WindowEvent]
            [javax.imageio ImageIO]
-           [javax.swing JComponent JFrame JLabel UIManager]
+           [javax.swing JComponent JFrame JLabel JPanel UIManager]
            [org.deepsymmetry.beatlink CdjStatus CdjStatus$TrackSourceSlot CdjStatus$TrackType
             DeviceAnnouncement DeviceAnnouncementListener DeviceFinder DeviceUpdate
             LifecycleListener MediaDetailsListener VirtualCdj]
@@ -771,16 +772,6 @@
   [shutdown-chan scale detail-zooms]
   (mapv (partial create-player-cell shutdown-chan scale detail-zooms) (range 1 7)))
 
-(defn- make-window-visible
-  "Ensures that the Player Status window is in front, not too far off
-  the screen, and shown."
-  [trigger-frame globals]
-  (let [^JFrame window @player-window]
-    (ui-scale/restore-window window :player-status trigger-frame)  ; Same display as last time, if connected.
-    (seesaw/show! window)
-    (.toFront window)
-    (.setAlwaysOnTop window (boolean (:player-status-always-on-top @globals)))))
-
 (defn no-player-text
   "Returns the text that explains why no players are shown, based on
   our connection state."
@@ -985,16 +976,20 @@
     (.setVisible false)))
 
 (defn- create-window
-  "Creates the Player Status window. It can be resized and maximized;
-  once its size differs from the size it packs to, the player cells
-  are scaled, and arranged in the number of columns, that fills the
-  window best."
+  "Creates the Waveforms tab (formerly the Player Status window). The
+  player cells are scaled, and arranged in the number of columns, that
+  fills the tab best."
   []
   (try
     (util/load-fonts)
-    (let [^JFrame root  (seesaw/frame :title "Player Status"
-                                      :on-close :dispose)
-          _             (util/set-window-icon! root)
+    (let [^JPanel root  (JPanel. (java.awt.BorderLayout.))  ; Holds the player grid and A9 panel.
+          a9-on         (atom (boolean (:a9-panel-shown? (prefs/get-preferences))))
+          a9-toggle     (seesaw/toggle :text "A9 Mixer" :selected? @a9-on
+                                       :tip "Show the DJM-A9 beside the waveforms.")
+          tab           (seesaw/border-panel :background Color/BLACK
+                                             :north (seesaw/flow-panel :align :left :background Color/BLACK
+                                                                       :items [a9-toggle])
+                                             :center root)
           no-players    (build-no-player-indicator)
           detail-zooms  (atom {})
           ;; The A9 panel sits on the right, shown only while mixer MIDI data arrives.
@@ -1028,38 +1023,20 @@
                                                          1.0))))))
           show-grid!    (fn [visible columns]
                           (swap! state assoc :columns columns)
-                          (seesaw/config! root :content (seesaw/border-panel
-                                                         :background Color/BLACK
-                                                         :center (seesaw/scrollable
-                                                                  (players-present visible no-players columns)
-                                                                  :hscroll :as-needed :vscroll :as-needed)
-                                                         :east a9-panel))
-                          (.revalidate (.getRootPane root))
+                          (.removeAll root)
+                          (.add root ^java.awt.Component (seesaw/border-panel
+                                      :background Color/BLACK
+                                      :center (seesaw/scrollable
+                                               (players-present visible no-players columns)
+                                               :hscroll :as-needed :vscroll :as-needed)
+                                      :east a9-panel)
+                                java.awt.BorderLayout/CENTER)
+                          (.revalidate root)
                           (.repaint root))
-          pack!         (fn []
-                          (let [zoom (ui-scale/zoom-factor)]
-                            (when (not= zoom (:scale @state))
-                              (build-cells! zoom))
-                            (let [visible (visible-player-cells (:cells @state))]
-                              (show-grid! visible (player-columns visible))
-                              (when (a9-shown?)
-                                ;; Natural size: as tall as the player rows, as wide as the mixer's shape needs.
-                                (let [[_ nat-h] (:natural @state)
-                                      cols      (max 1 (int (player-columns visible)))
-                                      rows      (max 1 (long (Math/ceil (/ (double (max 1 (count visible))) cols))))
-                                      grid-h    (* rows (double nat-h) (double (or (:scale @state) 1.0)))]
-                                  (size-a9! 1.0E9 (max 480.0 grid-h))))
-                              (seesaw/pack! root)
-                              (swap! state assoc :packed-size (.getSize root))
-                              ;; Never pack wider than the screen. Shrinking the window makes it user-sized,
-                              ;; so the resize handler fits rows and panel into it.
-                              (let [screen (.getMaximumWindowBounds (java.awt.GraphicsEnvironment/getLocalGraphicsEnvironment))]
-                                (when (> (.getWidth root) (.getWidth screen))
-                                  (.setSize root (int (.getWidth screen)) (int (min (.getHeight root) (.getHeight screen)))))))))
           fit!          (fn []
                           (let [visible (visible-player-cells (:cells @state))
                                 n       (count visible)
-                                content (.getContentPane root)
+                                content root
                                 _       (size-a9! (.getWidth content) (.getHeight content))
                                 avail-w (- (.getWidth content) 4 (if (a9-shown?) (a9-panel-width (.getWidth content)
                                                                                                   (.getHeight content))
@@ -1082,14 +1059,11 @@
                                   (when (< rescale (:scale @state))
                                     (build-cells! rescale))
                                   (show-grid! (visible-player-cells (:cells @state)) cols))))))
-          user-sized?   (fn []
-                          (or (ui-scale/maximized? root)
-                              (and (:packed-size @state) (not= (.getSize root) (:packed-size @state)))))
           refresh!      (fn []  ; Players came or went, lay out again for the current window size.
                           (try
                             (when (.isDisplayable root)
                               (seesaw/config! no-players :text (no-player-text))
-                              (if (user-sized?) (fit!) (pack!)))
+                              (fit!))
                             (catch Throwable t
                               (timbre/error t "Problem laying out Player Status window"))))
           rebuild!      (fn []  ; We went online or offline: fresh cells online, none offline.
@@ -1100,23 +1074,15 @@
                             (catch Throwable t
                               (timbre/error t "Problem rebuilding Player Status window"))))
           state-key     (keyword (gensym "player-status-connection-"))
-          resized!      (fn []  ; The window changed size. Fill it, or go back to natural size if it was restored.
-                          (try
-                            (when (.isDisplayable root)
-                              (cond
-                                (user-sized?)                                (fit!)
-                                (not= (ui-scale/zoom-factor) (:scale @state)) (pack!)))
-                            (catch Throwable t
-                              (timbre/error t "Problem resizing Player Status window"))))
           resize-timer  (doto (javax.swing.Timer. 150 (reify java.awt.event.ActionListener
-                                                        (actionPerformed [_this _] (resized!))))
+                                                        (actionPerformed [_this _] (refresh!))))
                           (.setRepeats false))
-          ;; Shows the A9 panel when mixer MIDI starts arriving, hides it when it stops, and
-          ;; redraws it while shown. Laying out again gives the waveforms back the space.
+          ;; Shows the A9 panel while the A9 Mixer button is on, and redraws it while shown.
+          ;; Laying out again gives the waveforms back the space.
           a9-timer      (javax.swing.Timer. 80 (reify java.awt.event.ActionListener
                                                  (actionPerformed [_this _]
                                                    (try
-                                                     (let [want? (boolean (:available? (mixer/availability)))]
+                                                     (let [want? @a9-on]
                                                        (if (not= want? (a9-shown?))
                                                          (do (.setVisible a9-panel want?)
                                                              (refresh!))
@@ -1133,8 +1099,12 @@
                           (started [_this _sender])  ; We rebuild once fully online, see the state watch below.
                           (stopped [_this _sender]
                             (seesaw/invoke-later (rebuild!))))]
-      (.setMinimumSize root (Dimension. 320 160))
-      (pack!)
+      (build-cells! (ui-scale/zoom-factor))
+      (fit!)
+      (seesaw/listen a9-toggle :item-state-changed
+                     (fn [_]
+                       (reset! a9-on (seesaw/value a9-toggle))
+                       (prefs/update-preferences assoc :a9-panel-shown? @a9-on)))
       (.addDeviceAnnouncementListener device-finder dev-listener)
       (.addLifecycleListener virtual-cdj stop-listener)
       ;; Build player cells only once we are fully online (the finders are already running then,
@@ -1145,37 +1115,18 @@
                                                  (if (or (= new :online) (= old :online))
                                                    (rebuild!)
                                                    (refresh!))))))
-      ;; Changing the interface zoom returns the window to its natural size at the new zoom,
-      ;; unless it is maximized, in which case the cells keep filling it.
-      (ui-scale/add-zoom-listener zoom-key (fn [_]
-                                             (if (ui-scale/maximized? root)
-                                               (refresh!)
-                                               (do (swap! state dissoc :packed-size)
-                                                   (pack!)))))
-      (seesaw/listen root :window-closed (fn [_]
-                                           (when-let [chan (:chan @state)] (>!! chan :done))
-                                           (.stop resize-timer)
-                                           (.stop a9-timer)
-                                           (ui-scale/remove-zoom-listener zoom-key)
-                                           (reset! player-window nil)
-                                           (.removeDeviceAnnouncementListener device-finder dev-listener)
-                                           (.removeLifecycleListener virtual-cdj stop-listener)
-                                           (remove-watch connection/state state-key)
-                                           (doseq [^JFrame detail (vals @waveform-windows)]
-                                             (.dispose detail))))
-      (ui-scale/remember-window root :player-status false)  ; Remember the display, and whether maximized.
+      (ui-scale/add-zoom-listener zoom-key (fn [_] (refresh!)))
       (seesaw/listen root :component-resized (fn [_] (.restart resize-timer)))
-      (.addWindowStateListener root (reify java.awt.event.WindowStateListener
-                                      (windowStateChanged [_this _] (.restart resize-timer))))
-      (.setResizable root true)
       (.start a9-timer)
+      (tabs/add! "Waveforms" tab)
       (reset! player-window root))
     (catch Exception e
-      (timbre/error e "Problem creating Player Status window."))))
+      (timbre/error e "Problem creating Waveforms tab."))))
 
 (defn show-window
-  "Open the Player Status window if it is not already open."
-  [trigger-frame globals]
+  "Shows the Waveforms tab, creating it the first time. Call on the
+  Swing thread."
+  [_trigger-frame _globals]
   (locking player-window
     (when-not @player-window (create-window)))
-  (make-window-visible trigger-frame globals))
+  (tabs/select! "Waveforms"))

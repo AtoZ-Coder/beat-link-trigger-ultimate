@@ -35,6 +35,7 @@
             [overtone.midi :as midi]
             [seesaw.bind :as bind]
             [seesaw.chooser :as chooser]
+            [beat-link-trigger.tabs :as tabs]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -979,8 +980,7 @@
                                                      :items (concat (recreate-trigger-rows) (get-triggers)))
                                      (adjust-triggers)
                                      (when (util/online?)
-                                       (run-global-function :online)
-                                       (settings/run-online-actions @trigger-frame expression-globals)))
+                                       (run-global-function :online)))
                                    (catch Exception e
                                      (timbre/error e "Problem loading" file)
                                      (seesaw/alert (str "<html>Unable to Load.<br><br>" e)
@@ -1269,7 +1269,7 @@
            :doc "The menu action which opens the Player Status window."}
   player-status-action
   (delay (seesaw/action :handler show-player-status-handler
-                        :name "Show Player Status"
+                        :name "Show Waveforms"
                         :key "menu P"
                         :enabled? true)))
 
@@ -1567,14 +1567,23 @@
           panel          (seesaw/border-panel :north (build-status-bar) :center scroller
                                               :user-data trigger-prefs)
           theme-callback (partial ui-theme-changed root)]
-      (seesaw/config! root :content panel)
+      (tabs/install! root)
+      (tabs/add! "Triggers" panel)
       (reset! trigger-frame root)
       (seesaw/config! triggers :items (recreate-trigger-rows))
       (adjust-triggers)
       (problems/add-listener! status-bar-problem-listener)
       (add-watch connection/state ::status-bar (fn [_ _ _ _] (update-status-bar)))
       (update-status-bar)
-      (ui-scale/fit-window! root :triggers {:min-w 560 :min-h 360 :default-w 900 :default-h 640})
+      ;; Every former window is a tab now, built up front so tabs can be cycled right away.
+      (tempo-out-window/create-tab!)
+      (mixer-window/create-tab!)
+      (mtc-window/create-tab!)
+      (rules-ui/create-log-tab!)
+      (network-log/create-tab! root)
+      (settings/create-tab!)
+      (players/show-window root expression-globals)
+      (ui-scale/fit-window! root :main-window {:min-w 720 :min-h 480 :default-w 1400 :default-h 900})
       (seesaw/show! root)
       (check-for-parse-error)
       (prefs/register-ui-change-callback theme-callback)
@@ -1671,11 +1680,6 @@
       (actively-request-metadata-from-cdj-3000s))
     (when (util/online?)
       (run-global-function :online)
-      (seesaw/invoke-now
-       (try
-         (settings/run-online-actions @trigger-frame expression-globals)
-         (catch Throwable t
-           (problems/record! "Problem running the Came Online actions from Settings" t))))
       (if interactive?
         (reset! connection/state :online)
         ;; A background reconnect only counts if the user did not choose

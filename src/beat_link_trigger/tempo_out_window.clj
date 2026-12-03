@@ -9,6 +9,7 @@
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [clojure.string :as str]
+            [beat-link-trigger.tabs :as tabs]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -263,13 +264,17 @@
     (ui-scale/fit-window! root :tempo-out {:min-w 560 :min-h 380 :default-w 880 :default-h 520})
     root))
 
+(defn create-tab!
+  "Builds the Tempo Out tab, once. Call on the Swing thread."
+  []
+  (or @window (reset! window (tabs/adopt! "Tempo Out" (create-window)))))
+
 (defn show-window
-  "Opens the Tempo Out window, creating it the first time."
+  "Shows the Tempo Out tab, creating it the first time."
   []
   (seesaw/invoke-later
    (try
-     (let [^JFrame frame (or @window (reset! window (create-window)))]
-       (seesaw/show! frame)
-       (.toFront frame))
+     (create-tab!)
+     (tabs/select! "Tempo Out")
      (catch Throwable t
        (timbre/error t "Problem opening Tempo Out window")))))
