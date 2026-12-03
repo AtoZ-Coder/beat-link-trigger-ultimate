@@ -21,6 +21,8 @@
             [beat-link-trigger.sim-data :as sim-data]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.problems :as problems]
+            [beat-link-trigger.rules-engine :as rules-engine]
+            [beat-link-trigger.rules-ui :as rules-ui]
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [clojure.java.browse]
@@ -1510,7 +1512,8 @@
                                        :menubar (build-trigger-menubar))
           _              (util/set-window-icon! root)
           triggers       (seesaw/vertical-panel :id :triggers)
-          scroller       (seesaw/scrollable triggers)
+          _              (rules-engine/start! latest-status-for)
+          scroller       (seesaw/scrollable (seesaw/vertical-panel :items [(rules-ui/section) triggers]))
           panel          (seesaw/border-panel :north (build-status-bar) :center scroller
                                               :user-data trigger-prefs)
           theme-callback (partial ui-theme-changed root)]
