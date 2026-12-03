@@ -46,6 +46,9 @@ Settings save by themselves and come back when the app starts.
  documentation and can change between Titan versions: press *Test* and
  watch the BPM master. If it doesn't move, find the master's Titan ID
  on your console and put it in the path.
+ Titan 19 documents script calls without the `/2` and with
+ `titanId=`. If the default path fails on your version, try
+ `/titan/script/Masters/SetSpeed?titanId=1612&value={bpm}`.
 
 |TouchDesigner or any OSC receiver
 |`/blt/bpm` (float). Optional: `/blt/beat` (1 to 4), `/blt/downbeat`
