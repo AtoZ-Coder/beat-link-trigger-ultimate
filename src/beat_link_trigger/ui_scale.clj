@@ -84,7 +84,7 @@
         (when (not= z (zoom-factor))
           (UIScale/setZoomFactor (float z))
           (refresh-windows)
-          (prefs/put-preferences (assoc (prefs/get-preferences) :ui-zoom z))
+          (prefs/update-preferences assoc :ui-zoom z)
           (doseq [f (vals @zoom-listeners)]
             (try
               (f z)

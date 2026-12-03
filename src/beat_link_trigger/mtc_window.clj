@@ -24,9 +24,8 @@
 (defn- save-settings
   "Stores the user-facing MTC settings in the preferences."
   []
-  (prefs/put-preferences
-   (assoc (prefs/get-preferences) :mtc
-          (select-keys @mtc/config [:enabled? :output-name :fps :offset-ms :follow-active? :player]))))
+  (prefs/update-preferences assoc :mtc
+                            (select-keys @mtc/config [:enabled? :output-name :fps :offset-ms :follow-active? :player])))
 
 (defn apply-settings!
   "Applies a map of MTC settings (as saved in the preferences), opening
@@ -39,10 +38,12 @@
         reuse?                (and (:receiver current) (= output-name (:output-name current)))
         receiver              (when (and (:enabled? settings) output-name)
                                 (if reuse? (:receiver current) (mtc/open-receiver output-name)))]
-    (mtc/configure! (assoc (select-keys settings [:enabled? :output-name :fps :offset-ms :follow-active? :player])
-                           :receiver receiver))
-    ;; Close the previous output only after the sender has switched away from it.
-    (when-let [^javax.sound.midi.Receiver old (:receiver current)]
+    ;; Close the output we replaced only after the sender has switched away from it. Take it from
+    ;; the swap itself: the watchdog may have reopened the output since we read `current`.
+    (when-let [^javax.sound.midi.Receiver old (:receiver (mtc/configure!
+                                                          (assoc (select-keys settings [:enabled? :output-name :fps
+                                                                                        :offset-ms :follow-active? :player])
+                                                                 :receiver receiver)))]
       (when-not (identical? old receiver)
         (try (.close old) (catch Throwable t (timbre/debug t "Problem closing old MTC output")))))))
 

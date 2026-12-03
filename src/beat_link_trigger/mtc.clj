@@ -254,9 +254,10 @@
 (defn configure!
   "Merges `changes` into the configuration, starting the sender and the
   output watchdog if it is now enabled. Both stop on their own when
-  disabled."
+  disabled. Returns the configuration as it was just before the change."
   [changes]
-  (swap! config merge changes)
-  (start!)
-  (when (:enabled? @config)
-    (start-watchdog!)))
+  (let [[old _] (swap-vals! config merge changes)]
+    (start!)
+    (when (:enabled? @config)
+      (start-watchdog!))
+    old))

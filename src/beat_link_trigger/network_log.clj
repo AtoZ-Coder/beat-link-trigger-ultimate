@@ -194,7 +194,7 @@
 
 (defn- save-manual-addresses!
   [addresses]
-  (prefs/put-preferences (assoc (prefs/get-preferences) :manual-player-addresses (vec (distinct addresses)))))
+  (prefs/update-preferences assoc :manual-player-addresses (vec (distinct addresses))))
 
 (defonce ^{:private true
            :doc "Results of the last reachability check of each typed

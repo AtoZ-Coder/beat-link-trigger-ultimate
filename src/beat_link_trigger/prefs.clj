@@ -93,6 +93,15 @@
       (seesaw/alert (str "<html>Problem saving preferences.<br><br>" e)
                     :title "Unable to Save Preferences" :type :error))))
 
+(defn update-preferences
+  "Applies `f` and `args` to the current preferences and saves the
+  result, holding the preferences lock throughout so two threads saving
+  different settings at once cannot drop each other's change. Returns
+  what `put-preferences` returns."
+  [f & args]
+  (locking (prefs-node)
+    (put-preferences (apply f (get-preferences) args))))
+
 (defn save-to-file
   "Saves the preferences to a text file."
   [file]

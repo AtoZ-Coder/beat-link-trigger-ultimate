@@ -18,6 +18,7 @@
             HttpTimeoutException]
            [java.nio.channels UnresolvedAddressException]
            [java.nio.file Files StandardCopyOption]
+           [java.security MessageDigest]
            [java.time Duration]
            [javax.net.ssl SSLException]
            [javax.swing JDialog JOptionPane JProgressBar]))
@@ -108,10 +109,11 @@
 
       :else
       (let [assets (:assets (json/parse-string (.body response) true))]
-        (or (some (fn [{:keys [name browser_download_url size updated_at]}]
+        (or (some (fn [{:keys [name browser_download_url size updated_at digest]}]
                     (when-let [[_ commit] (re-matches asset-pattern (str name))]
                       {:commit commit :name name :url browser_download_url
-                       :size size :built updated_at}))
+                       :size size :built updated_at
+                       :sha256 (second (re-matches #"(?i)sha256:([0-9a-f]{64})" (str digest)))}))
                   assets)
             :not-found)))))
 
@@ -186,12 +188,13 @@
   "Downloads the installer to a temporary file, reporting progress as
   it goes and stopping if `cancelled` becomes true. Writes to a partial
   file first so a dropped connection never leaves a broken installer
-  behind, and checks GitHub sent the whole thing. Returns the finished
-  file."
-  ^File [{:keys [name url size]} on-progress cancelled]
+  behind, and checks GitHub sent the whole thing, byte for byte when
+  GitHub lists the file's SHA-256 digest. Returns the finished file."
+  ^File [{:keys [name url size sha256]} on-progress cancelled]
   (let [dir     (doto (File. (System/getProperty "java.io.tmpdir") "blt-ultimate-update") (.mkdirs))
         target  (File. dir ^String name)
         partial (File. dir (str name ".part"))
+        md      (MessageDigest/getInstance "SHA-256")
         resp    (.send (client) (request url "application/octet-stream" 600)
                        (HttpResponse$BodyHandlers/ofInputStream))
         status  (.statusCode resp)]
@@ -210,6 +213,7 @@
                   (let [done (+ done n)
                         now  (System/currentTimeMillis)]
                     (.write out buffer 0 n)
+                    (.update md buffer 0 n)
                     (if (> (- now last-report) 100)
                       (do (on-progress done) (recur done now))
                       (recur done last-report))))))))
@@ -220,6 +224,12 @@
       (.delete partial)
       (throw (ex-info (str "The download was incomplete (" (.length partial) " of " size " bytes).")
                       {:expected size :received (.length partial)})))
+    (when sha256
+      (let [actual (format "%064x" (BigInteger. 1 (.digest md)))]
+        (when-not (.equalsIgnoreCase ^String sha256 actual)
+          (.delete partial)
+          (throw (ex-info "The download was damaged (its checksum does not match GitHub's). Try again."
+                          {:expected sha256 :received actual})))))
     (Files/move (.toPath partial) (.toPath target)
                 (into-array StandardCopyOption [StandardCopyOption/REPLACE_EXISTING]))
     target))

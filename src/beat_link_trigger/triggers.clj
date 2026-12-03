@@ -934,12 +934,12 @@
   "Saves the current Trigger window configuration to the application
   preferences."
   []
-  (prefs/put-preferences (merge (prefs/get-preferences)
-                                {:triggers         (trigger-configuration)
-                                 :window-positions @util/window-positions}
-                                (when-let [exprs (:expressions @trigger-prefs)]
-                                  {:expressions exprs})
-                                (select-keys @trigger-prefs [:tracks-using-playlists? :send-status?]))))
+  (prefs/update-preferences merge
+                            {:triggers         (trigger-configuration)
+                             :window-positions @util/window-positions}
+                            (when-let [exprs (:expressions @trigger-prefs)]
+                              {:expressions exprs})
+                            (select-keys @trigger-prefs [:tracks-using-playlists? :send-status?])))
 
 (defonce ^{:private true
            :doc "The menu action which saves the configuration to the preferences."}
@@ -1050,7 +1050,11 @@
     (received [_this status]
       (when (instance? CdjStatus status)
         (let [^CdjStatus status status]
-          (doseq [trigger (get-triggers)]
+          (doseq [trigger (get-triggers)
+                  :let  [watching (get-in @(seesaw/user-data trigger) [:value :players :number])]
+                  ;; Skip triggers watching one other player, so their lane is not filled by packets
+                  ;; they ignore and the packets they need are never dropped as falling behind.
+                  :when (and (some? watching) (or (<= watching 0) (= watching (.getDeviceNumber status))))]
             ;; Each trigger's work (including its Enabled, Tracked, Activation and
             ;; Deactivation expressions and OSC sends) runs on the trigger's own
             ;; lane, in packet order, so a slow one cannot delay status delivery
@@ -1431,8 +1435,7 @@
                          (go-offline-by-user)))))
     (seesaw/listen launch-item :action
                    (fn [_]
-                     (prefs/put-preferences (assoc (prefs/get-preferences) :player-status-on-launch?
-                                                   (seesaw/value launch-item)))))
+                     (prefs/update-preferences assoc :player-status-on-launch? (seesaw/value launch-item))))
     (seesaw/listen real-item :item-state-changed
                    (fn [^java.awt.event.ItemEvent e]
                      (swap! trigger-prefs assoc :send-status? (= (.getStateChange e)
@@ -1695,7 +1698,8 @@
     (if (util/online?)
       (when-not (complete-online-transition true)
         (set-online-menu-quietly false))
-      (start-beat-finder true))
+      ;; Not interactive: a modal alert here would hold up startup, including MIDI timecode.
+      (start-beat-finder false))
     (not already-created)))  ; Indicate whether this was the first creation of the Triggers window
 
 (defn go-offline
