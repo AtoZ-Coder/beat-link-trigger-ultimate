@@ -11,6 +11,7 @@
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.settings :as settings]
             [beat-link-trigger.triggers :as triggers]
+            [beat-link-trigger.autosave :as autosave]
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util :refer [in-core-ns in-triggers-ns]]
             [clojure.java.io :as io]
@@ -39,6 +40,7 @@
 (defn finish-startup
   "Called at startup to set up the Triggers window."
   [_options]
+  (autosave/restore-latest!)  ; Before anything reads the preferences.
   (seesaw/invoke-now
    (.setContextClassLoader (Thread/currentThread) @dynamic-class-loader)  ; This is getting reset somewhere.
    (triggers/start))

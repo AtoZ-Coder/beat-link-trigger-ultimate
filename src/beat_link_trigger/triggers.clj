@@ -22,6 +22,8 @@
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.problems :as problems]
             [beat-link-trigger.rules-engine :as rules-engine]
+            [beat-link-trigger.autosave :as autosave]
+            [beat-link-trigger.tempo-out :as tempo-out]
             [beat-link-trigger.rules-ui :as rules-ui]
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
@@ -40,7 +42,7 @@
            [java.awt Color Graphics2D RenderingHints]
            [java.awt.event WindowEvent]
            [java.io File]
-           [javax.swing JFrame JMenu JMenuItem JCheckBoxMenuItem JPanel JRadioButtonMenuItem UIManager]
+           [javax.swing JFrame JMenu JMenuItem JCheckBoxMenuItem JOptionPane JPanel JRadioButtonMenuItem UIManager]
            [org.deepsymmetry.beatlink BeatFinder BeatListener CdjStatus CdjStatus$TrackSourceSlot
             DeviceAnnouncementListener DeviceFinder DeviceUpdateListener LifecycleListener
             Util VirtualCdj]
@@ -887,16 +889,25 @@
   []
   (mapv format-trigger (get-triggers)))
 
+(defn- trigger-state
+  "The Triggers window's part of the saved configuration."
+  []
+  (merge {:triggers         (trigger-configuration)
+          :window-positions @util/window-positions}
+         (when-let [exprs (:expressions @trigger-prefs)]
+           {:expressions exprs})
+         (select-keys @trigger-prefs [:tracks-using-playlists? :send-status?])))
+
 (defn- save-triggers-to-preferences
   "Saves the current Trigger window configuration to the application
   preferences."
   []
-  (prefs/update-preferences merge
-                            {:triggers         (trigger-configuration)
-                             :window-positions @util/window-positions}
-                            (when-let [exprs (:expressions @trigger-prefs)]
-                              {:expressions exprs})
-                            (select-keys @trigger-prefs [:tracks-using-playlists? :send-status?])))
+  (prefs/update-preferences merge (trigger-state)))
+
+(defn- unsaved-triggers?
+  []
+  (let [p (prefs/get-preferences) s (trigger-state)]
+    (or (not= (:triggers s) (:triggers p)) (not= (:expressions s) (:expressions p)))))
 
 (defonce ^{:private true
            :doc "The menu action which saves the configuration to the preferences."}
@@ -924,7 +935,7 @@
                                                        :title "Problem Writing File" :type :error))))))))
                   :name "Save to File")))
 
-(declare recreate-trigger-rows)
+(declare recreate-trigger-rows load-config-file!)
 
 (defn check-for-parse-error
   "Called after loading the triggers from a file or the preferences to
@@ -952,9 +963,18 @@
                                                 :all-files? false
                                                 :filters [["Beat Link Trigger configuration files" [extension]]
                                                           (chooser/file-filter "All files" (constantly true))])]
+                                 (load-config-file! file))))
+                  :name "Load from File"
+                  :key "menu L")))
+
+(defn- load-config-file!
+  "Replaces the whole configuration with the one in `file`."
+  [file]
                                  (try
                                    (when (delete-all-triggers false)
                                      (prefs/load-from-file file)
+                                     (rules-engine/reload!)
+                                     (tempo-out/start! (:tempo-out (prefs/get-preferences)))
                                      (seesaw/config! (seesaw/select @trigger-frame [:#triggers])
                                                      :items (concat (recreate-trigger-rows) (get-triggers)))
                                      (adjust-triggers)
@@ -965,9 +985,25 @@
                                      (timbre/error e "Problem loading" file)
                                      (seesaw/alert (str "<html>Unable to Load.<br><br>" e)
                                                    :title "Problem Reading File" :type :error)))
-                                 (check-for-parse-error))))
-                  :name "Load from File"
-                  :key "menu L")))
+                                 (check-for-parse-error))
+
+(defonce ^{:private true
+           :doc "The menu action which loads one of the automatic backups."}
+  restore-action
+  (delay
+   (seesaw/action :handler (fn [_]
+                             (let [files (vec (autosave/backups (autosave/backup-dir)))
+                                   label (fn [^java.io.File f]
+                                           (str (java.util.Date. (.lastModified f))))]
+                               (if (empty? files)
+                                 (seesaw/alert @trigger-frame "No automatic backups yet. One is made 30 seconds after a change."
+                                               :title "Restore Backup")
+                                 (when-let [choice (JOptionPane/showInputDialog
+                                                    @trigger-frame "Replace everything with the backup from:"
+                                                    "Restore Backup" JOptionPane/QUESTION_MESSAGE nil
+                                                    (to-array (map label files)) (label (first files)))]
+                                   (load-config-file! (nth files (.indexOf ^java.util.List (mapv label files) choice)))))))
+                  :name "Restore Backup…")))
 
 (defn- rebuild-all-device-status
   "Updates all player status descriptions to reflect the devices
@@ -1396,7 +1432,7 @@
                        (actively-send-status)
                        (.setSendingStatus virtual-cdj false))))
     (seesaw/menubar :items [(seesaw/menu :text "File"
-                                         :items (concat [@save-action @save-as-action @load-action]
+                                         :items (concat [@save-action @save-as-action @load-action @restore-action]
                                                         (menus/extra-file-actions quit settings)))
                             (seesaw/menu :text "Triggers"
                                          :items (concat [@new-trigger-action (seesaw/separator)]
@@ -1513,6 +1549,7 @@
           _              (util/set-window-icon! root)
           triggers       (seesaw/vertical-panel :id :triggers)
           _              (rules-engine/start! latest-status-for)
+          _              (autosave/start! #(merge (prefs/get-preferences) (trigger-state)))
           scroller       (seesaw/scrollable (seesaw/vertical-panel :items [(rules-ui/section) triggers]))
           panel          (seesaw/border-panel :north (build-status-bar) :center scroller
                                               :user-data trigger-prefs)
@@ -1531,13 +1568,23 @@
       (seesaw/listen root
                      :window-closing
                      (fn [_]
-                       (save-triggers-to-preferences)
-                       (if (delete-all-triggers false)
+                       (let [answer (if (unsaved-triggers?)
+                                      (JOptionPane/showOptionDialog
+                                       root "Save changes to your triggers before quitting?\nRules and Tempo Out are already saved."
+                                       "Save Changes?" JOptionPane/YES_NO_CANCEL_OPTION JOptionPane/QUESTION_MESSAGE nil
+                                       (to-array ["Save" "Don't Save" "Cancel"]) "Save")
+                                      0)]
+                         (when (= 0 answer) (save-triggers-to-preferences))
+                         (when (#{0 1} answer)
+                           ;; The newest backup must match what was kept, or the next launch would restore over it.
+                           (try (autosave/save-now! (prefs/get-preferences))
+                                (catch Throwable t (timbre/error t "Final autosave failed"))))
+                       (if (and (#{0 1} answer) (delete-all-triggers false))
                          (do
                            (prefs/unregister-ui-change-callback theme-callback)
                            (menus/respond-to-quit-request true) ; In case it came from the OS
                            (System/exit 0))
-                         (menus/respond-to-quit-request false)))
+                         (menus/respond-to-quit-request false))))
 
                      #{:component-moved :component-resized}
                      (fn [_] (util/save-window-position root :triggers))))

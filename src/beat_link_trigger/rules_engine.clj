@@ -299,17 +299,22 @@
   [rs]
   (vec (filter #(and (map? %) (string? (:id %))) rs)))
 
+(defn reload!
+  "Reads the rules from the preferences."
+  []
+  (let [saved (:rules (prefs/get-preferences))]
+    (reset! config {:house    (clean (:house saved))
+                    :dj       (clean (:dj saved))
+                    :set-name (:set-name saved)
+                    :sets     (into {} (keep (fn [[k v]] (when (string? k) [k (clean v)]))) (:sets saved))
+                    :locked?  (boolean (:locked? saved))})))
+
 (defn start!
   "Called once when the Triggers window opens. `status-fn` returns the
   latest status packet for a player number, online or simulated."
   [f]
   (try
-    (let [saved (:rules (prefs/get-preferences))]
-      (reset! config {:house    (clean (:house saved))
-                      :dj       (clean (:dj saved))
-                      :set-name (:set-name saved)
-                      :sets     (into {} (keep (fn [[k v]] (when (string? k) [k (clean v)]))) (:sets saved))
-                      :locked?  (boolean (:locked? saved))}))
+    (reload!)
     (reset! status-fn f)
     (.scheduleWithFixedDelay executor ^Runnable (fn [] (try (tick!) (catch Throwable t (log-limit/error! ::tick t "Problem running rules"))))
                              500 20 TimeUnit/MILLISECONDS)
