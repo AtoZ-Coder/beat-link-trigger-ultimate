@@ -1,0 +1,63 @@
+= Tempo Out
+include::partial$PagePreamble.adoc[]
+
+Tempo Out sends the master player's BPM to your show software, so this
+computer is the one hub between the players and everything else. Open
+it from menu:Network[Tempo Out].
+
+== Setup
+
+. Tick *Send tempo*.
+. Pick the *Source*: *Master player* (follows whichever player is tempo
+  master) or a fixed player.
+. Pick a receiver type at the bottom, press *Add*, and fill in its
+  `host:port`.
+. Press *Test*. The receiver should jump to 120.0 BPM.
+
+Settings save by themselves and come back when the app starts.
+
+== What each receiver gets
+
+[cols="1,3,3"]
+|===
+|Receiver |What we send |On the receiver
+
+|Resolume
+|`/composition/tempocontroller/tempo` as a 0 to 1 float over Resolume's
+ 20 to 500 BPM range. With *Resync on bar 1*, also
+ `/composition/tempocontroller/resync 1` on each downbeat.
+|Preferences > OSC: turn on OSC Input. Port 7000 by default.
+
+|grandMA3
+|The command `Master 3.1 At BPM 128.0` to `/gma3/cmd` (address and
+ speed master editable). Sent on change and every 5 seconds.
+|Menu > In & Out > OSC: add a line with Receive and Receive Command on.
+ Port 8000 by default. Prefix `gma3` means address `/gma3/cmd`, no
+ prefix means `/cmd`.
+
+|Avolites Titan
+|An HTTP request to the Titan Web API on port 4430:
+ `/titan/script/2/Masters/SetSpeed?handle_titanId=1612&value=128.0`.
+ 1612 is BPM Master 1. Sent on change and every 5 seconds.
+|Titan has no OSC tempo input. Use the console's IP with port 4430.
+ If your Titan version uses another path, edit *Web API path*; `{bpm}`
+ is replaced by the tempo.
+
+|TouchDesigner or any OSC receiver
+|`/blt/bpm` (float). Optional: `/blt/beat` (1 to 4), `/blt/downbeat`
+ (1 on each bar), `/blt/playing` (1 or 0). The prefix is editable.
+|In TouchDesigner, an OSC In CHOP on the same port.
+|===
+
+== How it behaves
+
+* The BPM is the effective tempo, pitch included, rounded to 0.1 BPM.
+* It is sent when it changes, on each beat (OSC receivers), and as a
+  keep-alive once a second (every 5 seconds for grandMA3 and Titan).
+* When the tempo master changes, Tempo Out switches on the new
+  master's next beat.
+* With no master, or with the players offline, it keeps sending the
+  last good BPM so receivers keep running. The window says *Holding*.
+* Each receiver has its own status line: what was last sent and when,
+  or why it failed. OSC is sent over UDP, so "Sent" means it left this
+  computer, not that it arrived: use *Test* to check.

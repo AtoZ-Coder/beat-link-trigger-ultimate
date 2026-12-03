@@ -13,6 +13,7 @@
             [beat-link-trigger.menus :as menus]
             [beat-link-trigger.mixer-window :as mixer-window]
             [beat-link-trigger.mtc-window :as mtc-window]
+            [beat-link-trigger.tempo-out-window :as tempo-out-window]
             [beat-link-trigger.network-log :as network-log]
             [beat-link-trigger.players :as players]
             [beat-link-trigger.settings :as settings]
@@ -1412,6 +1413,8 @@
                                                  (seesaw/separator)
                                                  (seesaw/action :handler (fn [_] (mtc-window/show-window))
                                                                 :name "MIDI Timecode Output")
+                                                 (seesaw/action :handler (fn [_] (tempo-out-window/show-window))
+                                                                :name "Tempo Out")
                                                  (seesaw/action :handler (fn [_] (mixer-window/show-window))
                                                                 :name "Mixer")]
                                          :id :network-menu)

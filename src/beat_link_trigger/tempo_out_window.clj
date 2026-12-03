@@ -1,0 +1,249 @@
+(ns beat-link-trigger.tempo-out-window
+  "The Tempo Out window: pick the source player, add the show software
+  that should follow the BPM, and see what is being sent. Settings are
+  saved in the preferences and restored at startup."
+  (:require [beat-link-trigger.osc-out :as osc-out]
+            [beat-link-trigger.palette :as palette]
+            [beat-link-trigger.prefs :as prefs]
+            [beat-link-trigger.tempo-out :as tempo-out]
+            [beat-link-trigger.util :as util]
+            [clojure.string :as str]
+            [seesaw.core :as seesaw]
+            [seesaw.mig :as mig]
+            [taoensso.timbre :as timbre])
+  (:import [javax.swing DefaultListModel JFrame JList Timer]))
+
+(defonce ^{:private true :doc "The window, once created."} window (atom nil))
+
+(defn restore-from-preferences
+  "Called at startup: restores saved Tempo Out settings and starts
+  sending if they were enabled."
+  []
+  (tempo-out/start! (:tempo-out (prefs/get-preferences))))
+
+(defonce ^{:private true :doc "Saves settings shortly after the last edit, not on every keystroke."}
+  save-timer
+  (delay (doto (Timer. 500 (fn [_]
+                             (try (prefs/update-preferences assoc :tempo-out @tempo-out/config)
+                                  (catch Throwable t (timbre/error t "Problem saving Tempo Out settings")))))
+           (.setRepeats false))))
+
+(defn- change-config!
+  "Applies `f` to the settings, then saves them soon."
+  [f & args]
+  (tempo-out/configure! (apply f @tempo-out/config args))
+  (.restart ^Timer @save-timer))
+
+(defn- target-by-id [id]
+  (first (filter #(= id (:id %)) (:targets @tempo-out/config))))
+
+(defn- update-target!
+  "Changes one field of the target with `id`."
+  [id k v]
+  (change-config! update :targets (fn [ts] (mapv #(if (= id (:id %)) (assoc % k v) %) ts))))
+
+(def ^:private source-choices
+  [[:master "Master player"] [1 "Player 1"] [2 "Player 2"] [3 "Player 3"] [4 "Player 4"]])
+
+(def ^:private hints
+  {:resolume (str "<html>In Resolume: Preferences &gt; OSC, turn on OSC Input (port 7000 by default).<br>"
+                  "Resync on bar 1 lines Resolume's beat up with the DJ's downbeat.</html>")
+   :ma3      (str "<html>In grandMA3: Menu &gt; In &amp; Out &gt; OSC, add a line with Receive and Receive Command on.<br>"
+                  "Use its port (8000 by default) and prefix (address /gma3/cmd for prefix gma3, /cmd for none).<br>"
+                  "Speed masters run 0 to 225 BPM. The BPM is sent on change and every 5 seconds.</html>")
+   :titan    (str "<html>Titan has no OSC tempo input, so this uses its Web API: the console's IP, port 4430.<br>"
+                  "1612 is BPM Master 1 (1613 is Master 2, and so on). {bpm} is replaced by the tempo.<br>"
+                  "The BPM is sent on change and every 5 seconds. Press Test and watch the BPM master.</html>")
+   :osc      (str "<html>Sends prefix/bpm as a float. In TouchDesigner, read it with an OSC In CHOP on the same port.</html>")})
+
+(defn- escape-html [^String s]
+  (-> s (str/replace "&" "&amp;") (str/replace "<" "&lt;") (str/replace ">" "&gt;")))
+
+(defn- age-text [ms]
+  (let [s (quot (- (System/currentTimeMillis) ms) 1000)]
+    (if (< s 1) "just now" (str s " s ago"))))
+
+(defn- target-line
+  "One line describing a target for the list."
+  [{:keys [id name kind enabled? host-port]}]
+  (let [{:keys [at ok? what]} (get-in @tempo-out/status [:sent id])]
+    (str "<html><b>" (escape-html (str name)) "</b>  <font color='#7C86A3'>"
+         (tempo-out/kind-label kind) ", " (escape-html (str host-port)) "</font><br>"
+         (cond
+           (not enabled?)                        "<font color='#7C86A3'>Off</font>"
+           (nil? (osc-out/parse-target host-port)) "<font color='#FF3050'>Host:port is not valid</font>"
+           (nil? at)                             "<font color='#FF9B23'>Nothing sent yet</font>"
+           ok?                                   (str "<font color='#3CCB6E'>Sent " what ", " (age-text at) "</font>")
+           :else                                 (str "<font color='#FF3050'>Failed to send " what ", " (age-text at)
+                                                      ". See the log.</font>"))
+         "</html>")))
+
+(defn- source-text
+  "What the window shows about the source and the BPM being sent."
+  []
+  (let [{:keys [enabled?]}              @tempo-out/config
+        {:keys [bpm player beat live?]} @tempo-out/status]
+    (cond
+      (not enabled?)       ["Not sending." palette/muted]
+      (nil? bpm)           ["Waiting for a player with a track loaded." palette/amber]
+      (not live?)          [(format "Holding %.1f BPM, players offline." (double bpm)) palette/amber]
+      (tempo-out/no-master?) [(format "Holding %.1f BPM, no master." (double bpm)) palette/amber]
+      :else                [(str (format "%.1f BPM" (double bpm)) "   Player " player
+                                 (when beat (str "   beat " beat)))
+                            palette/green])))
+
+(defn- create-window
+  []
+  (let [cfg        @tempo-out/config
+        enabled    (seesaw/checkbox :text "Send tempo" :selected? (:enabled? cfg))
+        source     (seesaw/combobox :model (map second source-choices))
+        bpm-label  (seesaw/label :text " " :font "Monospaced-BOLD-18")
+        model      (DefaultListModel.)
+        targets    (seesaw/listbox :model model)
+        add-kind   (seesaw/combobox :model (map :label tempo-out/kinds))
+        add-btn    (seesaw/button :text "Add")
+        remove-btn (seesaw/button :text "Remove")
+        ;; Editor for the selected target.
+        name-f     (seesaw/text :columns 16)
+        on-f       (seesaw/checkbox :text "Send to this target")
+        host-f     (seesaw/text :columns 16)
+        addr-label (seesaw/label :text "Address:")
+        addr-f     (seesaw/text :columns 16)
+        master-l   (seesaw/label :text "Speed master:")
+        master-f   (seesaw/text :columns 6)
+        resync-f   (seesaw/checkbox :text "Resync on bar 1")
+        beat-f     (seesaw/checkbox :text "Beat 1-4 (prefix/beat)")
+        down-f     (seesaw/checkbox :text "Downbeat (prefix/downbeat)")
+        play-f     (seesaw/checkbox :text "Playing 1/0 (prefix/playing)")
+        problem    (seesaw/label :text " " :foreground palette/red)
+        hint       (seesaw/label :text " " :foreground palette/muted)
+        test-btn   (seesaw/button :text "Test (send 120.0)")
+        editor     (mig/mig-panel
+                    :constraints ["hidemode 3"]
+                    :items [["Name:" "align right"] [name-f "growx, wrap"]
+                            ["" ""] [on-f "wrap"]
+                            ["Host:port:" "align right"] [host-f "growx, wrap"]
+                            [addr-label "align right"] [addr-f "growx, wrap"]
+                            [master-l "align right"] [master-f "wrap"]
+                            ["" ""] [resync-f "wrap"]
+                            ["" ""] [beat-f "wrap"]
+                            ["" ""] [down-f "wrap"]
+                            ["" ""] [play-f "wrap"]
+                            ["" ""] [test-btn "wrap"]
+                            [problem "span, wrap"]
+                            [hint "span"]])
+        loading?   (atom false)  ; True while filling the editor, so that isn't saved as an edit.
+        selected   (fn [] (when-let [id (seesaw/selection targets)] (target-by-id id)))
+        reload-list (fn [select-id]
+                      (.clear model)
+                      (doseq [t (:targets @tempo-out/config)] (.addElement model (:id t)))
+                      (when select-id (seesaw/selection! targets select-id)))
+        show-target (fn []
+                      (reset! loading? true)
+                      (try
+                        (let [t (selected)]
+                          (seesaw/config! editor :visible? (some? t))
+                          (when t
+                            (seesaw/text! name-f (:name t))
+                            (seesaw/value! on-f (:enabled? t))
+                            (seesaw/text! host-f (:host-port t))
+                            (seesaw/text! addr-f (:address t))
+                            (seesaw/text! master-f (:master t))
+                            (seesaw/value! resync-f (:resync? t))
+                            (seesaw/value! beat-f (:beat? t))
+                            (seesaw/value! down-f (:downbeat? t))
+                            (seesaw/value! play-f (:playing? t))
+                            (let [kind (:kind t)]
+                              (seesaw/text! addr-label (case kind :ma3 "Command address:" :titan "Web API path:"
+                                                             "Address prefix:"))
+                              (seesaw/config! addr-f :columns (if (= kind :titan) 40 16))
+                              (doseq [w [addr-label addr-f]] (seesaw/config! w :visible? (not= kind :resolume)))
+                              (doseq [w [master-l master-f]] (seesaw/config! w :visible? (= kind :ma3)))
+                              (seesaw/config! resync-f :visible? (= kind :resolume))
+                              (doseq [w [beat-f down-f play-f]] (seesaw/config! w :visible? (= kind :osc)))
+                              (seesaw/text! hint (hints kind)))))
+                        (finally (reset! loading? false))))
+        check      (fn []
+                     (seesaw/text! problem
+                                   (if-let [t (selected)]
+                                     (cond
+                                       (str/blank? (:name t)) "Give this target a name."
+                                       (nil? (osc-out/parse-target (:host-port t)))
+                                       "Host:port must look like 192.168.1.40:7000."
+                                       (and (= :titan (:kind t)) (not (tempo-out/valid-titan-path? (:address t))))
+                                       "The path must start with / and contain {bpm}."
+                                       (and (#{:ma3 :osc} (:kind t)) (not (str/blank? (:address t)))
+                                            (not (osc-out/valid-address? (str/trim (:address t)))))
+                                       "The address must start with / and have no spaces."
+                                       (and (= :ma3 (:kind t)) (not (tempo-out/valid-ma3-master? (:master t))))
+                                       "Speed master must be a number like 3.1."
+                                       :else " ")
+                                     " ")))
+        edit       (fn [k v]
+                     (when-not @loading?
+                       (when-let [t (selected)]
+                         (update-target! (:id t) k v)
+                         (check)
+                         (.repaint ^JList targets))))
+        ^JFrame root (seesaw/frame :title "Tempo Out" :on-close :hide
+                                   :content (mig/mig-panel
+                                             :items [[enabled "split 3"] ["   Source:" ""] [source "wrap"]
+                                                     [bpm-label "span, gaptop 6, gapbottom 6, wrap"]
+                                                     ["Targets" "span, wrap"]
+                                                     [(seesaw/scrollable targets :hscroll :never) "w 380!, h 240!, top"]
+                                                     [editor "top, wrap"]
+                                                     [add-kind "split 3"] [add-btn ""] [remove-btn "wrap"]]))
+        timer      (seesaw/timer (fn [_]
+                                   (let [[text color] (source-text)]
+                                     (seesaw/config! bpm-label :text text :foreground color))
+                                   (.repaint ^JList targets)
+                                   nil)
+                                 :delay 250)]
+    (util/set-window-icon! root)
+    (seesaw/config! targets :renderer (fn [renderer {:keys [value]}]
+                                        (seesaw/config! renderer :text (if-let [t (target-by-id value)]
+                                                                         (target-line t)
+                                                                         ""))))
+    (seesaw/selection! source (some (fn [[k label]] (when (= k (:source cfg)) label)) source-choices))
+    (seesaw/listen enabled :item-state-changed (fn [_] (change-config! assoc :enabled? (seesaw/value enabled))))
+    (seesaw/listen source :action-performed
+                   (fn [_] (let [label (seesaw/selection source)]
+                             (change-config! assoc :source (some (fn [[k l]] (when (= l label) k)) source-choices)))))
+    (seesaw/listen targets :selection (fn [_] (show-target) (check)))
+    (seesaw/listen add-btn :action-performed
+                   (fn [_]
+                     (let [{:keys [kind label]} (nth tempo-out/kinds (.getSelectedIndex ^javax.swing.JComboBox add-kind))
+                           t                    (tempo-out/new-target kind label)]
+                       (change-config! update :targets conj t)
+                       (reload-list (:id t)))))
+    (seesaw/listen remove-btn :action-performed
+                   (fn [_]
+                     (when-let [t (selected)]
+                       (when (= :success (seesaw/show! (seesaw/dialog :content (str "Remove " (:name t) "?")
+                                                                      :option-type :ok-cancel :parent root)))
+                         (change-config! update :targets (fn [ts] (vec (remove #(= (:id t) (:id %)) ts))))
+                         (reload-list nil)
+                         (show-target)))))
+    (doseq [[field k] [[name-f :name] [host-f :host-port] [addr-f :address] [master-f :master]]]
+      (seesaw/listen field :document (fn [_] (edit k (seesaw/text field)))))
+    (doseq [[box k] [[on-f :enabled?] [resync-f :resync?] [beat-f :beat?] [down-f :downbeat?] [play-f :playing?]]]
+      (seesaw/listen box :item-state-changed (fn [_] (edit k (seesaw/value box)))))
+    (seesaw/listen test-btn :action-performed (fn [_] (when-let [t (selected)] (tempo-out/test-target! t))))
+    (reload-list (:id (first (:targets cfg))))
+    (show-target)
+    (check)
+    (seesaw/listen root :window-closed (fn [_] (.stop ^Timer timer)))
+    (seesaw/pack! root)
+    (.setLocationRelativeTo root nil)
+    root))
+
+(defn show-window
+  "Opens the Tempo Out window, creating it the first time."
+  []
+  (seesaw/invoke-later
+   (try
+     (let [^JFrame frame (or @window (reset! window (create-window)))]
+       (seesaw/show! frame)
+       (.toFront frame))
+     (catch Throwable t
+       (timbre/error t "Problem opening Tempo Out window")))))
