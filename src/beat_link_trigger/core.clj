@@ -6,6 +6,7 @@
             [beat-link-trigger.menus :as menus]
             [beat-link-trigger.mixer :as mixer]
             [beat-link-trigger.mtc-window :as mtc-window]
+            [beat-link-trigger.tempo-out-window :as tempo-out-window]
             [beat-link-trigger.network-log :as network-log]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.settings :as settings]
@@ -42,6 +43,7 @@
    (.setContextClassLoader (Thread/currentThread) @dynamic-class-loader)  ; This is getting reset somewhere.
    (triggers/start))
   (mtc-window/restore-from-preferences)
+  (tempo-out-window/restore-from-preferences)
   (mixer/start!)
   ;; Open Player Status right away, in front. It shows that players are offline until they appear.
   (when (triggers/player-status-on-launch?)
