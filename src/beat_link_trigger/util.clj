@@ -130,7 +130,8 @@
   the filename extensions we create them with and require them to
   have."
   {:configuration  "blt"
-   :trigger-export "bltx"})
+   :trigger-export "bltx"
+   :rule-set       "bltrules"})
 
 (def ^:private file-extensions
   "A map from filename extensions we use to the corresponding keyword
