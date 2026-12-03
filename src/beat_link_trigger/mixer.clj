@@ -113,12 +113,13 @@
   "Opens the mixer's USB MIDI input when it appears, closes it when it
   disappears or USB is turned off."
   []
-  (let [found (when (:usb-enabled? @config) (djm-source))]
-    (cond
-      (and found (nil? @usb-device))              (open-usb! found)
-      (and (nil? found) @usb-device)              (do (timbre/info "Mixer USB MIDI input went away") (close-usb!))
-      (and found @usb-device
-           (not= (:name found) (:usb @state)))    (do (close-usb!) (open-usb! found)))))
+  (locking usb-device  ; The watcher thread and a settings change can both call this.
+    (let [found (when (:usb-enabled? @config) (djm-source))]
+      (cond
+        (and found (nil? @usb-device))              (open-usb! found)
+        (and (nil? found) @usb-device)              (do (timbre/info "Mixer USB MIDI input went away") (close-usb!))
+        (and found @usb-device
+             (not= (:name found) (:usb @state)))    (do (close-usb!) (open-usb! found))))))
 
 (defonce ^{:private true :doc "The background thread that watches for the USB mixer."}
   usb-watcher
@@ -284,8 +285,7 @@
 
 (defn- save-settings!
   []
-  (prefs/put-preferences (assoc (prefs/get-preferences) :mixer
-                                (select-keys @config (keys default-config)))))
+  (prefs/update-preferences assoc :mixer (select-keys @config (keys default-config))))
 
 (defn configure!
   "Merges new settings, applies them, and saves them in the preferences."

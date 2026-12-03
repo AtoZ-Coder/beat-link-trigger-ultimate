@@ -6,13 +6,11 @@
             :url  "https://www.eclipse.org/legal/epl-2.0/"}
   :dependencies [[org.clojure/clojure "1.12.6"]
                  [org.clojure/core.async "1.9.865"]
-                 [org.clojure/data.csv "1.1.1"]
                  [org.clojure/tools.cli "1.4.256"]
                  [org.deepsymmetry/electro "0.1.4"]
                  [org.deepsymmetry/beat-link "8.1.0-SNAPSHOT"]
                  [cheshire "6.2.0"]
                  [clj-commons/pomegranate "1.2.25"]
-                 [com.cemerick/url "0.1.1"]
                  [com.fifesoft/rstaui "3.3.2"]
                  [com.fifesoft/rsyntaxtextarea "3.6.0"]
                  [com.formdev/flatlaf "3.7.2"]
@@ -35,7 +33,6 @@
                  [ring/ring-core "1.15.5"]
                  [ring/ring-defaults "0.7.1"]
                  [seesaw "1.5.0"]
-                 [thi.ng/color "1.5.1"]
                  [uk.co.xfactory-librarians/coremidi4j "1.6"]]
   :repositories {"central-portal-snapshots" "https://central.sonatype.com/repository/maven-snapshots/"
                  "jitpack"                  "https://jitpack.io"

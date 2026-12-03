@@ -194,7 +194,7 @@
 
 (defn- save-manual-addresses!
   [addresses]
-  (prefs/put-preferences (assoc (prefs/get-preferences) :manual-player-addresses (vec (distinct addresses)))))
+  (prefs/update-preferences assoc :manual-player-addresses (vec (distinct addresses))))
 
 (defonce ^{:private true
            :doc "Results of the last reachability check of each typed
@@ -220,7 +220,7 @@
                   was  (get @reachability text ::unknown)]
               (swap! reachability assoc text up?)
               (when (not= was up?)
-                (timbre/info "Player address you entered" text (if up? "answers on the network." "does not answer."))))))
+                (timbre/info "Player address you entered" text (if up? "answers on the network." "gives no ping reply (many players never do)."))))))
         (finally
           (reset! checking? false))))))
 
@@ -251,7 +251,8 @@
              "Check the player is switched on, on the same switch (not behind a router), and its LINK is active.")
 
         (false? reachable?)
-        (str "Same subnet as " (:port match) ", but no answer. Check the cable and the player's network settings.")
+        (str "Same subnet as " (:port match) ", but no reply to a ping. Players often ignore pings, so this only "
+             "matters if the player is also missing from the list above. Then check the cable and its network settings.")
 
         :else
         (str "Same subnet as " (:port match) ". Checking...")))

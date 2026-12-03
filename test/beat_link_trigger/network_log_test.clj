@@ -26,7 +26,7 @@
 (deftest diagnosis
   (is (re-find #"No network port" (nl/diagnose-manual-address "2.0.0.9" addresses [] nil)))
   (is (re-find #"no DJ Link announcements" (nl/diagnose-manual-address "10.0.0.9" addresses [] true)))
-  (is (re-find #"no answer" (nl/diagnose-manual-address "10.0.0.9" addresses [] false)))
+  (is (re-find #"no reply to a ping" (nl/diagnose-manual-address "10.0.0.9" addresses [] false)))
   (is (= "Not a valid IPv4 address." (nl/diagnose-manual-address "x" addresses [] nil))))
 
 (deftest network-filter

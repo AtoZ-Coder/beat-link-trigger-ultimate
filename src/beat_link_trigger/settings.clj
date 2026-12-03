@@ -49,10 +49,7 @@
                                                     :listen [:item-state-changed
                                                              (fn [^ItemEvent e]
                                                                (when (= (.getStateChange e) ItemEvent/SELECTED)
-                                                                 (prefs/put-preferences
-                                                                  (-> (prefs/get-preferences)
-                                                                      (assoc :ui-theme
-                                                                             (prefs/ui-themes (seesaw/value e)))))
+                                                                 (prefs/update-preferences assoc :ui-theme (prefs/ui-themes (seesaw/value e)))
                                                                  (prefs/set-ui-theme)))])
                                    "wrap"]
                                   [(seesaw/label :text "User Interface Mode:") "align right"]
@@ -61,11 +58,7 @@
                                                     :listen [:item-state-changed
                                                              (fn [^ItemEvent e]
                                                                (when (= (.getStateChange e) ItemEvent/SELECTED)
-                                                                 (prefs/put-preferences
-                                                                  (-> (prefs/get-preferences)
-                                                                      (assoc :ui-mode
-                                                                             (keyword
-                                                                              (str/lower-case (seesaw/value e))))))
+                                                                 (prefs/update-preferences assoc :ui-mode (keyword (str/lower-case (seesaw/value e))))
                                                                  (prefs/set-ui-theme)))])
                                    "wrap unrelated"]
                                   [(seesaw/label :text "Waveform Style:") "align right"]
@@ -76,9 +69,7 @@
                                                              (fn [^ItemEvent e]
                                                                (when (= (.getStateChange e) ItemEvent/SELECTED)
                                                                  (let [style (get wave-styles (seesaw/value e))]
-                                                                   (prefs/put-preferences
-                                                                    (-> (prefs/get-preferences)
-                                                                        (assoc :waveform-style (seesaw/value e))))
+                                                                   (prefs/update-preferences assoc :waveform-style (seesaw/value e))
                                                                    (.setPreferredStyle waveform-finder style))))])
                                    "wrap 24"]
 
@@ -88,10 +79,7 @@
                                   [(seesaw/checkbox :id :player-status :text "Show Player Status?"
                                                     :selected? (:show-player-status defaults)
                                                     :listen [:action (fn [e]
-                                                                       (prefs/put-preferences
-                                                                        (-> (prefs/get-preferences)
-                                                                            (assoc :show-player-status
-                                                                                   (seesaw/value e)))))])
+                                                                       (prefs/update-preferences assoc :show-player-status (seesaw/value e)))])
                                    "wrap"]])]
       (reset! settings-window root)
       (seesaw/listen root :window-closed (fn [_] (reset! settings-window nil)))

@@ -7,8 +7,7 @@
             [me.raynes.fs :as fs]
             [overtone.midi :as midi]
             [seesaw.core :as seesaw]
-            [taoensso.timbre :as timbre]
-            [thi.ng.color.core :as color])
+            [taoensso.timbre :as timbre])
   (:import [org.deepsymmetry.beatlink CdjStatus CdjStatus$TrackType CdjStatus$TrackSourceSlot
             DeviceAnnouncement DeviceFinder MediaDetails VirtualCdj]
            [org.deepsymmetry.beatlink.data BeatGrid TimeFinder SignatureFinder WaveformPreviewComponent]
@@ -306,19 +305,14 @@
 
 (defn trigger-color
   "Calculates the color that should be used as the background color for
-  a trigger row, given the trigger index and show hue (if any).
-  `dark?` reflects the current user interface dark mode setting."
-  [trigger-index show-hue dark?]
-  (let [base-color (case [dark? (odd? trigger-index)]
-                     [false false] "#ddd"
-                     [false true]  "#eee"
-                     [true false]  "#0B0F1C"
-                     [true true]   "#000000")]
-    (if show-hue
-      (let [luminance (-> base-color color/css color/luminance)
-            color     (color/hsla (/ show-hue 360.0) 0.95 luminance)]
-        (Color. @(color/as-int24 color)))
-      base-color)))
+  a trigger row, alternating by trigger index. `dark?` reflects the
+  current user interface dark mode setting."
+  [trigger-index dark?]
+  (case [dark? (odd? trigger-index)]
+    [false false] "#ddd"
+    [false true]  "#eee"
+    [true false]  "#0B0F1C"
+    [true true]   "#000000"))
 
 (defn show-popup-from-button
   "Displays a popup menu when the gear button is clicked as an
