@@ -14,12 +14,12 @@
             [taoensso.timbre :as timbre])
   (:import [java.text SimpleDateFormat]
            [java.util Date]
-           [javax.swing JButton JComponent JFrame JOptionPane JPopupMenu Timer]))
+           [javax.swing JComponent JFrame JOptionPane JPopupMenu Timer]))
 
 (defn- esc [s] (-> (str s) (str/replace "&" "&amp;") (str/replace "<" "&lt;") (str/replace ">" "&gt;")))
 
 (defn- label-of [pairs k] (or (some (fn [[pk l]] (when (= pk k) l)) pairs) (str k)))
-(defn- key-of [pairs l] (some (fn [[pk pl]] (when (= pl l) pk)) pairs))
+(defn- key-of [pairs l] (ffirst (filter #(= l (second %)) pairs)))  ; not `some`: a key can be false
 
 (defn- summary-html
   [rule]
