@@ -1,0 +1,85 @@
+= Rules
+include::partial$PagePreamble.adoc[]
+
+Rules are triggers built from menus, with no code. Each one reads like
+a sentence: *WHEN* these conditions are true, *THEN* send this, *AT
+END* send that. They live at the top of the Triggers window. Code
+triggers still work below them, unchanged.
+
+== Before you start
+
+Rules send to the targets saved in menu:Network[Tempo Out]: OSC
+receivers (Resolume, grandMA3, TouchDesigner, anything OSC) and
+Avolites Titan consoles. Add your targets there first. A target you
+only want for rules can have *Send to this target* unticked, so it
+gets no tempo.
+
+Track titles, artists and cue positions come from the players, so keep
+the app online with the players' metadata available (as for the Player
+Status window).
+
+== Making a rule
+
+Press *+ House rule* or *+ DJ rule*, then fill in the editor:
+
+Name:: Shown in the Triggers window and the Rule Log.
+Fires::
+*While true* starts when every condition holds and ends when any
+stops holding (stop, track change, fader down, player gone).
+*At a moment* fires once when something happens while the conditions
+hold: a hot cue (A to H) or memory cue is reached, a time or bar is
+reached, every N bars, or the track starts or stops.
+WHEN:: Pick the player (Any, Master or 1 to 4), then add conditions:
+track title or artist (is, contains, starts with), track ID, Playing,
+On-Air, Tempo master, tempo range, position after a time, or a range of
+bars. *Use loaded* copies the title, artist or ID from a player. The
+ticks next to each condition show live whether it is true right now.
+THEN:: Send OSC (an address and a number, text, or a live value: BPM,
+title, artist, beat in bar), fire an Avolites playback at a level, or
+release one.
+AT END:: *Undo THEN* sends each OSC number again as 0 and releases each
+playback that THEN fired. Or pick your own actions, or nothing. For an
+At a moment rule, AT END runs after the beats or seconds you set, or
+when the track stops (0 means only when the track stops).
+
+*Test THEN* and *Test AT END* send the real messages now. *Save* stays
+off, and the problems are listed, until the rule is valid.
+
+== Hot cues
+
+Players don't announce hot cue presses. A hot cue rule watches the
+playhead against the track's cue list, and fires when playback passes
+the cue or jumps onto it (which is what pressing a hot cue does). It
+fires once, then again only after the playhead has moved away and
+comes back.
+
+== House rules and DJ sets
+
+House rules are always on. On top of them runs one DJ set. Pick a set
+in the *DJ set* list to load it. Before loading, the app tells you
+which rules will send AT END first, which new rules are already true,
+and which use targets this computer doesn't have. *Load and fire* lets
+rules that are already true fire at once. *Load quietly* makes them
+wait until their conditions change.
+
+*Save* updates the loaded set, *Save As* makes a new one, *Export*
+writes the set to a `.bltrules` file and *Import* adds one, for
+moving sets between computers. Everything also saves itself in the
+app's preferences and comes back at launch.
+
+*Lock rules* stops editing during a show. Switching DJ sets still works.
+
+== Built to keep running
+
+* Rules use fixed built-in checks. No code runs, so a rule can't crash
+  or slow the app.
+* Conditions must hold for 150 ms before a While true rule starts or
+  ends, so a fader bump doesn't fire it twice.
+* A rule that is firing when you edit it, turn it off, delete it or
+  switch sets sends its AT END first, so nothing is left stuck on.
+* Titan requests time out after 300 ms on their own thread, so a slow
+  console never holds up player data or other rules.
+* The dot next to each rule shows its state: green ring armed, filled
+  green firing, red a problem (the reason is underneath), grey off.
+* *Rule Log* lists the last 50 things rules sent, and whether they
+  went out.

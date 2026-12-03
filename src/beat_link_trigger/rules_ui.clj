@@ -130,7 +130,7 @@
   [layer rule]
   (let [draft    (atom (or rule (rules/new-rule)))
         ticks    (atom [])
-        body     (seesaw/vertical-panel)
+        ^JComponent body (seesaw/vertical-panel)
         problems (seesaw/label :text " " :foreground palette/red)
         now-l    (seesaw/label :text " ")
         save-b   (seesaw/button :text "Save")
@@ -404,7 +404,7 @@
         import-b (seesaw/button :text "Import…")
         new-h    (seesaw/button :text "+ House rule")
         new-d    (seesaw/button :text "+ DJ rule")
-        panel    (mig/mig-panel
+        ^JComponent panel (mig/mig-panel
                   :constraints ["fillx, insets 6 8 6 8"]
                   :items [[(seesaw/label :text "<html><b>Rules</b></html>") "split, span"]
                           [house-l "gapleft 12"] ["DJ set:" "gapleft 18"] [sets ""] [unsaved ""]
