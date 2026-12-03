@@ -52,7 +52,8 @@
                   "Use its port (8000 by default) and prefix (address /gma3/cmd for prefix gma3, /cmd for none).<br>"
                   "Speed masters run 0 to 225 BPM. The BPM is sent on change and every 5 seconds.</html>")
    :titan    (str "<html>Titan has no OSC tempo input, so this uses its Web API: the console's IP, port 4430.<br>"
-                  "1612 is BPM Master 1 (1613 is Master 2, and so on). {bpm} is replaced by the tempo.<br>"
+                  "1612 is BPM Master 1 (1616, 1620, 1624 are Masters 2 to 4). {bpm} is replaced by the tempo.<br>"
+                  "These IDs can change between Titan versions: if Test does nothing, check the ID on your console.<br>"
                   "The BPM is sent on change and every 5 seconds. Press Test and watch the BPM master.</html>")
    :osc      (str "<html>Sends prefix/bpm as a float. In TouchDesigner, read it with an OSC In CHOP on the same port.</html>")})
 

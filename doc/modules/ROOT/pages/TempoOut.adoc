@@ -38,10 +38,14 @@ Settings save by themselves and come back when the app starts.
 |Avolites Titan
 |An HTTP request to the Titan Web API on port 4430:
  `/titan/script/2/Masters/SetSpeed?handle_titanId=1612&value=128.0`.
- 1612 is BPM Master 1. Sent on change and every 5 seconds.
+ 1612 is BPM Master 1 (1616, 1620 and 1624 are Masters 2 to 4). Sent
+ on change and every 5 seconds.
 |Titan has no OSC tempo input. Use the console's IP with port 4430.
  If your Titan version uses another path, edit *Web API path*; `{bpm}`
- is replaced by the tempo.
+ is replaced by the tempo. These IDs come from Avolites community
+ documentation and can change between Titan versions: press *Test* and
+ watch the BPM master. If it doesn't move, find the master's Titan ID
+ on your console and put it in the path.
 
 |TouchDesigner or any OSC receiver
 |`/blt/bpm` (float). Optional: `/blt/beat` (1 to 4), `/blt/downbeat`
