@@ -354,7 +354,7 @@
                            (util/set-window-icon! f)
                            (seesaw/config! area :rows 16 :columns 80)
                            (ui-scale/fit-window! f :rule-log {:min-w 360 :min-h 200})
-                           (reset! log-window (tabs/adopt! "Rule Log" f)))))
+                           (reset! log-window (tabs/adopt! "Log" f)))))
 
 (defn show-log
   "Shows the Rule Log tab, creating it the first time."
@@ -362,7 +362,7 @@
   (seesaw/invoke-later
    (try
      (create-log-tab!)
-     (tabs/select! "Rule Log")
+     (tabs/select! "Log")
      (catch Throwable t (timbre/error t "Problem opening Rule Log")))))
 
 ;;; Rule sets.

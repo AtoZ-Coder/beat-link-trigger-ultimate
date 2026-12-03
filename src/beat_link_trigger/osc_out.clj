@@ -94,6 +94,10 @@
   last-sent
   (atom nil))
 
+(defonce ^{:doc "Target text to whether the last message sent to it went out."}
+  target-ok
+  (atom {}))
+
 (defn- send-now!
   "Does the work of [[send!]]."
   [target-text address args]
@@ -117,4 +121,5 @@
   [target-text address & args]
   (let [ok? (send-now! target-text address args)]
     (reset! last-sent {:at (System/currentTimeMillis) :target target-text :address address :args args :ok? ok?})
+    (swap! target-ok assoc target-text ok?)
     ok?))

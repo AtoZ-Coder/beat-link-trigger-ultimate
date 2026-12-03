@@ -7,9 +7,12 @@
             [beat-link-trigger.mtc :as mtc]
             [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.palette :as palette]
+            [beat-link-trigger.rules-engine :as rules-engine]
+            [beat-link-trigger.tempo-out :as tempo-out]
+            [beat-link-trigger.ui-scale :as ui-scale]
             [clojure.string :as str]
             [seesaw.core :as seesaw])
-  (:import [java.awt Component KeyboardFocusManager KeyEventDispatcher Toolkit]
+  (:import [java.awt Color Component Font KeyboardFocusManager KeyEventDispatcher Toolkit]
            [java.awt.event InputEvent KeyEvent]
            [java.text SimpleDateFormat]
            [java.util Date]
@@ -18,7 +21,7 @@
 
 (def order
   "Tab titles, in the order they appear."
-  ["Waveforms" "Triggers" "Tempo Out" "Mixer" "Timecode" "Rule Log" "Network" "Settings"])
+  ["Waveforms" "Triggers" "Tempo Out" "Mixer" "Timecode" "Log" "Settings"])
 
 (defonce ^{:doc "The tabbed pane, created on first use on the Swing thread."}
   pane
@@ -37,17 +40,46 @@
 (def ^:private key-prefix
   (if (re-find #"(?i)mac" (System/getProperty "os.name")) "\u2318" "Ctrl+"))
 
+(defn- tab-label
+  "The tab's title with its shortcut in a small outlined chip."
+  [title n]
+  (let [chip (doto ^javax.swing.JComponent (seesaw/label :text (str key-prefix n) :foreground (Color. 0x566070)
+                                 :font (Font. Font/SANS_SERIF Font/PLAIN 10))
+               (.setBorder (BorderFactory/createCompoundBorder
+                            (BorderFactory/createLineBorder (Color. 0x333a44))
+                            (BorderFactory/createEmptyBorder 0 4 0 4))))]
+    (doto ^JPanel (seesaw/horizontal-panel
+                   :items [(seesaw/label :id :tab-title :text title :font (Font. Font/SANS_SERIF Font/BOLD 13))
+                           (javax.swing.Box/createHorizontalStrut 8) chip])
+      (.setOpaque false))))
+
+(defn- color-titles!
+  "White title on the selected tab, grey on the others."
+  [^JTabbedPane p]
+  (dotimes [i (.getTabCount p)]
+    (when-let [c (.getTabComponentAt p i)]
+      (seesaw/config! (seesaw/select c [:#tab-title])
+                      :foreground (if (= i (.getSelectedIndex p)) Color/WHITE (Color. 0x8a93a0))))))
+
 (defn add!
-  "Adds `content` as the tab named `title`, in its place in [[order]]."
+  "Adds `content` as the tab named `title`, in its place in [[order]].
+  When that tab already exists, the first keeps a strip at the top and the new
+  content fills the rest."
   [title ^Component content]
   (let [^JTabbedPane p @pane
         rank          #(.indexOf ^java.util.List order %)
-        index         (count (filter #(< (rank (.getTitleAt p (int %))) (rank title)) (range (.getTabCount p))))]
-    (.insertTab p title nil content nil (int index))
-    ;; The title stays plain so indexOfTab works; the shown label adds the shortcut hint.
-    (.setTabComponentAt p (int index)
-                        (seesaw/label :text (str "<html>" title "&nbsp;&nbsp;<font color='#566070' size='-2'>"
-                                                 key-prefix (inc (rank title)) "</font></html>")))))
+        existing      (.indexOfTab p ^String title)]
+    (if (>= existing 0)
+      (let [^javax.swing.JComponent old (.getComponentAt p existing)]
+        (.setComponentAt p existing (JPanel.))  ; Frees old from the tab before it moves into the new panel.
+        (.setPreferredSize old (java.awt.Dimension. 100 220))
+        (.setVisible old true)  ; The tabbed pane hid it while it was an unselected tab.
+        (.setComponentAt p existing (seesaw/border-panel :north old :center content)))
+      (let [index (count (filter #(< (rank (.getTitleAt p (int %))) (rank title)) (range (.getTabCount p))))]
+        (.insertTab p title nil content nil (int index))
+        ;; The title stays plain so indexOfTab works; the tab shows the label with its shortcut.
+        (.setTabComponentAt p (int index) (tab-label title (inc (rank title))))
+        (color-titles! p)))))
 
 (defn adopt!
   "Moves the content of a window built by older code into the tab named
@@ -103,7 +135,7 @@
                  :else false))
              false)))))))
 
-(defonce ^{:private true :doc "Player numbers seen since launch, so a lost one shows as offline."}
+(defonce ^{:doc "Player numbers seen since launch, so a lost one shows as offline."}
   seen
   (atom (sorted-set)))
 
@@ -141,46 +173,77 @@
          (when-not ok? "  FAILED"))
     "OSC  nothing sent yet"))
 
-(defn- right-text
-  "MTC position and master tempo, when there are any."
+(defn- sep [] "&nbsp;&nbsp;&nbsp;<font color='#566070'>|</font>&nbsp;&nbsp;&nbsp;")
+
+(defn- targets-html
+  "Each Tempo Out target that was sent to, by name: green when the last
+  message went out, red with a cross when it failed."
   []
-  (let [{:keys [source timecode]} @mtc/status
-        vcdj (VirtualCdj/getInstance)
+  (let [status @osc-out/target-ok
+        named  (filter #(contains? status (:host-port %)) (:targets @tempo-out/config))]
+    (when (seq named)
+      (str (sep) "OSC: "
+           (str/join " · " (for [{:keys [name host-port]} named]
+                                  (if (status host-port)
+                                    (str "<font color='" (html-color palette/green) "'>" name "</font>")
+                                    (str "<font color='" (html-color palette/red) "'>" name " ✕</font>"))))))))
+
+(defn- mtc-html
+  "The MIDI timecode being sent, if any."
+  []
+  (let [{:keys [source timecode]} @mtc/status]
+    (when (and source timecode)
+      (let [{:keys [hours minutes seconds frames]} timecode]
+        (str (sep) (format "<font face='Monospaced'>MTC %02d:%02d:%02d:%02d</font>" hours minutes seconds frames))))))
+
+(defn- right-text
+  "Master tempo and the loaded rule set, when there are any."
+  []
+  (let [vcdj   (VirtualCdj/getInstance)
         master (when (.isRunning vcdj) (.getTempoMaster vcdj))]
-    (str (when (and source timecode)
-           (let [{:keys [hours minutes seconds frames]} timecode]
-             (format "MTC %02d:%02d:%02d:%02d     " hours minutes seconds frames)))
-         (when master
-           (format "Master P%d \u00b7 %.2f BPM" (.getDeviceNumber master) (.getMasterTempo vcdj))))))
+    (str (when master
+           (format "Master P%d · %.2f BPM     " (.getDeviceNumber master) (.getMasterTempo vcdj)))
+         (when-let [set-name (:set-name @rules-engine/config)] (str "Rule set: " set-name)))))
 
 (defn- status-bar
-  "A one-line bar at the bottom: players, the newest OSC message, then
-  timecode and master tempo."
+  "A one-line bar at the bottom: players, OSC targets and timecode on
+  the left, the newest OSC message in the middle, master tempo and rule
+  set on the right."
   []
   (let [mono    "Monospaced-PLAIN-12"
-        pad     #(BorderFactory/createEmptyBorder 0 10 0 10)
-        players (seesaw/label :border (pad))
-        osc     (seesaw/label :border (pad) :font mono :foreground (java.awt.Color. 0x9aa3af))
-        right   (seesaw/label :border (pad) :font mono :foreground (java.awt.Color. 0x9aa3af))
-        online  (seesaw/label)
+        grey    (Color. 0x9aa3af)
+        pad     #(BorderFactory/createEmptyBorder 0 12 0 12)
+        left    (seesaw/label :border (pad) :foreground grey :font "SansSerif-PLAIN-12")
+        osc     (seesaw/label :border (pad) :font mono :foreground grey)
+        right   (seesaw/label :border (pad) :font mono :foreground grey)
+        online  (seesaw/label :font "SansSerif-PLAIN-12")
+        zoom    (doto ^javax.swing.JComponent (seesaw/button :font "SansSerif-PLAIN-12" :tip "Reset the zoom (View menu has more)")
+                  (.putClientProperty "FlatLaf.style"
+                                      "arc: 6; background: #1c2026; foreground: #c9d0da; borderColor: #333a44"))
         fmt     (SimpleDateFormat. "HH:mm:ss")
-        bar     (doto ^JPanel (seesaw/border-panel :west players :center osc :east right
-                                           :background (java.awt.Color. 0x13161a))
-                  (.setBorder (BorderFactory/createMatteBorder 1 0 0 0 (java.awt.Color. 0x2a2f37)))
+        bar     (doto ^JPanel (seesaw/border-panel :west left :center osc :east right
+                                                   :background (Color. 0x13161a))
+                  (.setBorder (BorderFactory/createMatteBorder 1 0 0 0 (Color. 0x2a2f37)))
                   (.setPreferredSize (java.awt.Dimension. 100 30)))]
-    (.add ^JPanel @tools ^java.awt.Component online)
-    (.start ^javax.swing.Timer (seesaw/timer (fn [_]
-                                               (seesaw/config! players :text (players-html))
-                                               (seesaw/config! osc :text (osc-text fmt))
-                                               (seesaw/config! right :text (right-text))
-                                               (let [[t c] (case @connection/state
-                                                             :online       ["Online" palette/green]
-                                                             :reconnecting ["Reconnecting" palette/amber]
-                                                             ["Offline" palette/red])]
-                                                 (seesaw/config! online :text (str "<html><font color='" (html-color c)
-                                                                                   "'>\u25cf</font> " t "</html>")))
-                                               nil)
-                                             :delay 250))
+    (seesaw/listen zoom :action (fn [_] (ui-scale/zoom-reset)))
+    (.add ^JPanel @tools ^Component zoom)
+    (.add ^JPanel @tools ^Component online)
+    (.start ^javax.swing.Timer
+            (seesaw/timer (fn [_]
+                            (let [players (players-html)]
+                              (seesaw/config! left :text (str (str/replace players "</html>" "")
+                                                              (targets-html) (mtc-html) "</html>")))
+                            (seesaw/config! osc :text (osc-text fmt))
+                            (seesaw/config! right :text (right-text))
+                            (seesaw/config! zoom :text (format "Zoom %d%%" (Math/round (* 100.0 (double (ui-scale/zoom-factor))))))
+                            (let [[t c] (case @connection/state
+                                          :online       ["Online" palette/green]
+                                          :reconnecting ["Reconnecting" palette/amber]
+                                          ["Offline" palette/red])]
+                              (seesaw/config! online :text (str "<html><font color='" (html-color c)
+                                                                "'>●</font> " t "</html>")))
+                            nil)
+                          :delay 250))
     bar))
 
 (defn install!
@@ -189,4 +252,6 @@
   [^JFrame frame]
   (.putClientProperty ^JTabbedPane @pane "JTabbedPane.trailingComponent" @tools)
   (seesaw/config! frame :content (seesaw/border-panel :center @pane :south (status-bar)))
+  (.addChangeListener ^JTabbedPane @pane (reify javax.swing.event.ChangeListener
+                                          (stateChanged [_this _] (color-titles! @pane))))
   (install-keys! frame))

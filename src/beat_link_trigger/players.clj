@@ -562,42 +562,46 @@
   the row and the information block."
   [s {:keys [player title-label artist-label big-tempo on-air beat time remain mood-label bank-label
              usb-label usb-name sd-label sd-name art detail preview n]}]
-  (let [gap        (scaled s 3)
-        info-width (scaled s 236)
-        name-wmax  (str "wmax " (scaled s 70))
-        ;; The player number, full track title and artist run across the whole row, so long titles are never cut.
-        header     (mig/mig-panel
-                    :background palette/black
-                    :constraints [(str "insets " gap " " gap " 0 " gap ", gap " (scaled s 8)) "[][grow 0, shrink 0][grow]" ""]
-                    :items [[player "aligny center"]
-                            [title-label "aligny baseline"]
-                            [artist-label "aligny baseline, wmin 0, growx"]])
-        info       (mig/mig-panel
-                    :background palette/black
-                    :constraints [(str "insets " gap ", gap " gap " " (scaled s 1) ", width " info-width "!")
-                                  "" ""]
-                    :items [[big-tempo "span, wrap"]
-                            [on-air "span, split 2"] [beat "aligny center, wrap"]
-                            [time "span, split 2"] [remain "wrap"]
-                            [mood-label "span, split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]
-                            [usb-label "span, split 4"] [usb-name name-wmax]
-                            [sd-label (str "gapleft " (scaled s 8))]
-                            [sd-name name-wmax]])
+  (let [gap        (scaled s 6)
+        card       palette/card
+        line       (java.awt.Color. 0x20242b)
+        ;; Player number, title and artist on the left of the header, on-air and times on the right.
+        header     (doto ^JComponent (mig/mig-panel
+                                      :background card
+                                      :constraints [(str "insets " gap " " (scaled s 10) " " gap " " (scaled s 10)
+                                                         ", gap " (scaled s 10))
+                                                    "[][grow 0, shrink 0][grow][][][][]" ""]
+                                      :items [[player "aligny center"]
+                                              [title-label "aligny center"]
+                                              [artist-label "aligny center, wmin 0, growx"]
+                                              [on-air "aligny center"]
+                                              [time "aligny center"]
+                                              [(seesaw/label :text "/" :foreground palette/muted) "aligny center"]
+                                              [remain "aligny center"]])
+                     (.setBorder (javax.swing.BorderFactory/createMatteBorder 0 0 1 0 line)))
+        ;; Tempo and beat in a narrow block on the right, like a deck readout.
+        info       (doto ^JComponent (mig/mig-panel
+                                      :background card
+                                      :constraints [(str "insets " gap " " (scaled s 10) ", gap 0 " gap ", aligny center")
+                                                    "" ""]
+                                      :items [[big-tempo "wrap"]
+                                              [beat "wrap"]
+                                              [mood-label "split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]])
+                     (.setBorder (javax.swing.BorderFactory/createMatteBorder 0 1 0 0 line)))
+        ;; The scrolling waveform fills the rest, play position fixed under the center needle.
         wave-panel (mig/mig-panel
-                    :background palette/black
-                    :constraints [(str "insets " gap ", gap 0, fill") "[grow]" ""]
-                    :items (if detail
-                             [[detail (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 60) ", wrap")]
-                              [preview (str "growx, wmin " (scaled s 300) ", height " (scaled s 40) "!")]]
-                             [[preview (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 56))]]))
+                    :background card
+                    :constraints ["insets 0, gap 0, fill" "[grow]" "[grow]"]
+                    :items [[(or detail preview) (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 60))]])
         row        (seesaw/border-panel :id (keyword (str "player-" n))
-                                        :background palette/black
+                                        :background card
                                         :north header
-                                        :west info
+                                        :east info
                                         :center wave-panel)]
-    (.setVisible ^JComponent art false)  ; Artwork is not shown in the compact rows.
-    ;; Separate the stacked rows, and remember the information block so the window can tell how wide it is.
-    (.setBorder ^JComponent row (javax.swing.BorderFactory/createMatteBorder 0 0 1 0 palette/outline))
+    ;; Shown elsewhere or not part of the compact rows: artwork, media slots, and the overview when the
+    ;; scrolling detail is there. They keep updating, so nothing else changes.
+    (doseq [^JComponent c [art usb-label usb-name sd-label sd-name]] (.setVisible c false))
+    (.setBorder ^JComponent row (javax.swing.BorderFactory/createLineBorder palette/card-edge))
     (.putClientProperty ^JComponent row ::info info)
     {:row row :info info}))
 
@@ -886,6 +890,40 @@
                            player))
                        players))))
 
+(defn- offline-card
+  "A card standing in for player `n`, which was seen this session but
+  has dropped off the network."
+  [n]
+  (let [line    (java.awt.Color. 0x20242b)
+        badge   (doto ^JComponent (seesaw/label :text (str n) :halign :center :foreground palette/text
+                                    :font (Font. Font/SANS_SERIF Font/BOLD 15) :background (java.awt.Color. 0x232830))
+                  (.setOpaque true)
+                  (.setPreferredSize (Dimension. 26 22)))
+        header  (doto ^JComponent (mig/mig-panel
+                                   :background palette/card
+                                   :constraints ["insets 6 10 6 10, gap 12" "[][grow][]" ""]
+                                   :items [[badge ""]
+                                           [(seesaw/label :text (str "Player " n) :foreground palette/muted) ""]
+                                           [(seesaw/label :text "Player offline \u00b7 reconnecting"
+                                                          :foreground palette/amber) ""]])
+                  (.setBorder (javax.swing.BorderFactory/createMatteBorder 0 0 1 0 line)))
+        message (seesaw/label :halign :center :foreground palette/muted :font (Font. Font/SANS_SERIF Font/PLAIN 15)
+                              :text (str "<html><center>Player " n " offline. Reconnecting automatically.</center></html>"))]
+    (doto ^JComponent (seesaw/border-panel :background palette/card :north header :center message)
+      (.setBorder (javax.swing.BorderFactory/createLineBorder palette/card-edge)))))
+
+(defn- player-slots
+  "The visible player cells, plus an offline card for each player seen
+  earlier this session that is gone now, in player number order."
+  [visible]
+  (let [number  (fn [c] (some->> (seesaw/id-of c) name (re-find #"\d+") parse-long))
+        present (set (keep number visible))
+        lost    (remove present @tabs/seen)]
+    (if (empty? lost)
+      visible
+      (map second (sort-by first (concat (map (fn [c] [(number c) c]) visible)
+                                         (map (fn [n] [n (offline-card n)]) lost)))))))
+
 (defn- players-present
   "Builds a grid to contain the cells of the players which are
   currently visible on the network, and if there are none, to contain
@@ -894,9 +932,11 @@
   for more columns by setting a value under the key
   `:player-status-columns` in the trigger globals."
   [visible no-players columns]
-  (let [grid (seesaw/grid-panel :id :players :background Color/BLACK
-                                :columns (max 1 (int (or columns (player-columns visible)))))]
-    (seesaw/config! grid :items (or (seq visible) [no-players]))
+  (let [items (player-slots visible)
+        grid  (seesaw/grid-panel :id :players :background palette/chrome :hgap 6 :vgap 6
+                                 :border (javax.swing.BorderFactory/createEmptyBorder 8 8 8 8)
+                                 :columns (max 1 (int (or columns (player-columns items)))))]
+    (seesaw/config! grid :items (or (seq items) [no-players]))
     grid))
 
 (defn- user-columns
@@ -1026,7 +1066,7 @@
                           (swap! state assoc :columns columns)
                           (.removeAll root)
                           (.add root ^java.awt.Component (seesaw/border-panel
-                                      :background Color/BLACK
+                                      :background palette/chrome
                                       :center (seesaw/scrollable
                                                (players-present visible no-players columns)
                                                :hscroll :as-needed :vscroll :as-needed
@@ -1037,7 +1077,7 @@
                           (.repaint root))
           fit!          (fn []
                           (let [visible (visible-player-cells (:cells @state))
-                                n       (count visible)
+                                n       (count (player-slots visible))
                                 content root
                                 _       (size-a9! (.getWidth content) (.getHeight content))
                                 avail-w (- (.getWidth content) 4 (if (a9-shown?) (a9-panel-width (.getWidth content)

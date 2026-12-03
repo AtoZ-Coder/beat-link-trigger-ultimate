@@ -424,16 +424,16 @@
     root))
 
 (defn create-tab!
-  "Builds the Network tab, once. Call on the Swing thread."
+  "Builds the Network part of the Log tab, once. Call on the Swing thread."
   [trigger-frame]
-  (or @window (tabs/adopt! "Network" (create-window trigger-frame))))
+  (or @window (tabs/adopt! "Log" (create-window trigger-frame))))
 
 (defn show-window
-  "Shows the Network tab, creating it the first time."
+  "Shows the Log tab, creating it the first time."
   [trigger-frame]
   (seesaw/invoke-later
    (try
      (create-tab! trigger-frame)
-     (tabs/select! "Network")
+     (tabs/select! "Log")
      (catch Throwable t
        (timbre/error t "Problem opening Network Activity window")))))
