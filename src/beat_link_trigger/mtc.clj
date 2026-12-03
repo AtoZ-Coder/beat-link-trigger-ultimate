@@ -14,8 +14,12 @@
   The message building is pure (see `beat-link-trigger.mtc-codec`) so
   it can be tested without MIDI hardware or players."
   (:require [beat-link-trigger.mtc-codec :as codec :refer [frame-rates initial-state step active-player]]
+            [beat-link-trigger.problems :as problems]
+            [beat-link-trigger.util :as util]
+            [overtone.midi :as midi]
             [taoensso.timbre :as timbre])
-  (:import [java.util.concurrent.locks LockSupport]
+  (:import [beat_link_trigger.util MidiChoice]
+           [java.util.concurrent.locks LockSupport]
            [javax.sound.midi MidiMessage Receiver ShortMessage SysexMessage]
            [org.deepsymmetry.beatlink DeviceUpdate VirtualCdj]
            [org.deepsymmetry.beatlink.data TimeFinder TrackPositionUpdate]))
@@ -87,10 +91,18 @@
 
 (defonce ^:private sender-thread (atom nil))
 
+(defonce ^{:private true
+           :doc "Set while sending to the MIDI output fails, so a
+  missing or unplugged device is logged once, not on every tick."}
+  send-failing?
+  (atom false))
+
 (defn- send-messages
   [^Receiver receiver messages]
   (doseq [m messages]
     (.send receiver (->midi-message m) -1)))
+
+(declare start!)
 
 (defn- sender-loop
   "Runs until `:enabled?` turns off, sending MTC on a fixed schedule of
@@ -115,10 +127,13 @@
           (when (and receiver (seq msgs))
             (try
               (send-messages receiver msgs)
+              (when (compare-and-set! send-failing? true false)
+                (timbre/info "Sending MTC again."))
               (catch Throwable t
-                (timbre/error t "Problem sending MTC"))))
+                (when (compare-and-set! send-failing? false true)
+                  (timbre/error t "Problem sending MTC, will keep trying quietly.")))))
           (when (seq msgs)
-            (reset! status {:source new-source :timecode (:latched state (:last-full state))}))
+            (reset! status {:source new-source :timecode (or (:latched state) (:last-full state))}))
           (when (and (nil? new-source) (some? source))
             (reset! status {:source nil :timecode nil}))
           (let [next-deadline (+ deadline period-ns)
@@ -127,25 +142,121 @@
             (LockSupport/parkNanos (- next-deadline now))
             (recur state new-source next-deadline))))))
   (reset! status {:source nil :timecode nil})
-  (timbre/info "MTC sender stopped."))
+  (timbre/info "MTC sender stopped.")
+  ;; If MTC was turned back on while we were stopping, `start!` saw this thread still alive and
+  ;; did not start a new one. Clear it and start again so sending resumes.
+  (locking sender-thread
+    (when (identical? @sender-thread (Thread/currentThread))
+      (reset! sender-thread nil)))
+  (start!))
 
 (defn start!
   "Starts sending MTC if the configuration enables it and the sender
   is not already running."
   []
   (when (:enabled? @config)
-    (swap! sender-thread
-           (fn [^Thread existing]
-             (if (and existing (.isAlive existing))
-               existing
-               (doto (Thread. ^Runnable sender-loop "MTC Sender")
-                 (.setDaemon true)
-                 (.setPriority Thread/MAX_PRIORITY)
-                 (.start)))))))
+    (locking sender-thread  ; Not swap!, which could retry and start two threads.
+      (let [^Thread existing @sender-thread]
+        (when-not (and existing (.isAlive existing))
+          (reset! sender-thread (doto (Thread. ^Runnable sender-loop "MTC Sender")
+                                  (.setDaemon true)
+                                  (.setPriority Thread/MAX_PRIORITY)
+                                  (.start))))))))
+
+(defn open-receiver
+  "Opens the named MIDI output and returns its receiver, or `nil`."
+  [device-name]
+  (when device-name
+    (try
+      (:receiver (midi/midi-out (str "^" (java.util.regex.Pattern/quote device-name) "$")))
+      (catch Throwable t
+        (timbre/warn t "Unable to open MIDI output for timecode:" device-name)
+        nil))))
+
+(defn- output-present?
+  "Checks whether a MIDI output with this name is plugged in right now."
+  [output-name]
+  (boolean (some #(= output-name (.full_name ^MidiChoice %)) (util/get-midi-outputs))))
+
+(defn- close-quietly
+  [^Receiver receiver]
+  (when receiver
+    (try (.close receiver) (catch Throwable t (timbre/debug t "Problem closing MTC output")))))
+
+(defn- drop-receiver!
+  "Stops sending to `receiver` (if it is still the configured one) and
+  closes it."
+  [receiver]
+  (swap! config (fn [c] (if (identical? (:receiver c) receiver) (assoc c :receiver nil) c)))
+  (close-quietly receiver))
+
+(defn- check-output!
+  "One watchdog pass. Notices when the MIDI output was unplugged, or is
+  failing after a quick replug, and reopens it as soon as it is back,
+  so timecode resumes without anyone touching the settings."
+  []
+  (let [{:keys [enabled? output-name receiver]} @config]
+    (when (and enabled? output-name)
+      (let [present? (output-present? output-name)]
+        (cond
+          (and receiver (not present?))
+          (do (drop-receiver! receiver)
+              (problems/record! (str "MIDI timecode output \"" output-name
+                                     "\" was disconnected. Timecode resumes when it is plugged back in.")))
+
+          (and receiver @send-failing?)  ; Listed again, but our old connection to it is dead.
+          (do (drop-receiver! receiver)
+              (timbre/info "MIDI timecode output is failing, reopening it."))
+
+          (and (nil? receiver) present?)
+          (when-let [new-receiver (open-receiver output-name)]
+            (let [[_ now] (swap-vals! config (fn [c]
+                                               (if (and (:enabled? c) (nil? (:receiver c))
+                                                        (= output-name (:output-name c)))
+                                                 (assoc c :receiver new-receiver)
+                                                 c)))]
+              (if (identical? new-receiver (:receiver now))
+                (do (reset! send-failing? false)
+                    (timbre/info "MIDI timecode output" output-name "is connected, sending timecode."))
+                (close-quietly new-receiver)))))))))
+
+(def ^:private watchdog-ms
+  "How often the watchdog checks the MIDI output."
+  2000)
+
+(defonce ^:private watchdog-thread (atom nil))
+
+(defn- watchdog-loop
+  []
+  (try
+    (loop []
+      (when (:enabled? @config)
+        (try
+          (check-output!)
+          (catch Throwable t
+            (timbre/warn t "Problem checking the MIDI timecode output")))
+        (Thread/sleep (long watchdog-ms))
+        (recur)))
+    (catch InterruptedException _))
+  (locking watchdog-thread
+    (when (identical? @watchdog-thread (Thread/currentThread))
+      (reset! watchdog-thread nil))))
+
+(defn- start-watchdog!
+  []
+  (locking watchdog-thread
+    (let [^Thread existing @watchdog-thread]
+      (when-not (and existing (.isAlive existing))
+        (reset! watchdog-thread (doto (Thread. ^Runnable watchdog-loop "MTC Output Watchdog")
+                                  (.setDaemon true)
+                                  (.start)))))))
 
 (defn configure!
-  "Merges `changes` into the configuration, starting the sender if it
-  is now enabled. The sender stops on its own when disabled."
+  "Merges `changes` into the configuration, starting the sender and the
+  output watchdog if it is now enabled. Both stop on their own when
+  disabled."
   [changes]
   (swap! config merge changes)
-  (start!))
+  (start!)
+  (when (:enabled? @config)
+    (start-watchdog!)))

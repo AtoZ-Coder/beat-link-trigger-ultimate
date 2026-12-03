@@ -4,7 +4,7 @@ include::partial$PagePreamble.adoc[]
 
 The Triggers window opens when the program launches, and stays open for as long as it runs.
 Each trigger watches one or more players and sends an OSC message when the watched player starts or stops playing.
-With expressions you write, triggers can also recognize tracks, react to beats, and keep an Ableton Link session in time with the players.
+With expressions you write, triggers can also recognize tracks, and react to beats.
 
 [#overview]
 == Overview
@@ -110,13 +110,7 @@ If a send fails, the error is written to the log and the trigger keeps working.
 +
 TIP: Use IP addresses rather than host names on an offline show network, so the first message does not wait for name resolution.
 
-[#message-link]
-Link:: The trigger sends nothing on its own.
-While activated, it keeps an Ableton Link session in time with the tempo and beat grid of the player it watches.
-For this to work, Carabiner must be installed, running, and connected, as described in xref:Link.adoc[].
-The *Align bars* checkbox aligns the Link session at the bar level instead of the beat level, and *Start/Stop* starts and stops the Link transport along with the player.
-+
-TIP: To have Ableton Link follow the players without triggers, use xref:Link.adoc#passive-sync[Passive Sync Mode].
+
 
 Custom:: The trigger sends nothing on its own.
 Your trigger expressions decide what to send, as described in xref:Expressions.adoc[].

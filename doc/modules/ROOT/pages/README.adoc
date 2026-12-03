@@ -85,7 +85,6 @@ And as noted above, if that isn’t going to happen, you can click btn:[Continue
 
 Once a device is found, or you choose to continue offline, the xref:Triggers.adoc[] window opens, in the same configuration that you left it the last time you used the program.
 
-TIP: If you want to use Opus Quad hardware, even though it doesn’t really support the Pro DJ Link protocol, you can now use some BLT features with it as long as you create and attach metadata archives of any USBs you are using, as discussed xref:OpusQuad.adoc[here].
 
 [#command-line-arguments]
 === Command-Line Arguments
@@ -148,7 +147,6 @@ If you take the app offline yourself with menu:Network[Online?], it stays offlin
 [#checking-player-number]
 === Checking your Player Number
 
-image:CarabinerConnectionMenu.png[Ableton Link: Carabiner Connection menu,360,200,float=right]
 Once you have successfully taken Beat Link Trigger online, you can see what Player Number it is using by looking at the menu:Network[Online?] menu option without toggling it again.
 Whenever it is checked, the Player Number being used by Beat Link is shown there.
 

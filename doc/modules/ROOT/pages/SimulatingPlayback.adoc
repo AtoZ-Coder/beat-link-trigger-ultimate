@@ -27,7 +27,7 @@ If you are trying to learn how to work with BLT, wait until you have actual Pro 
 The *On-Air* and *Master* check boxes allow you to configure whether the simulated player is reporting itself as On-Air or as the Master player (which may affect aspects of your triggers and expressions that you want to test).
 
 The menu:Track[] menu allows you to configure the track that will seem to be loaded and playing in the simulator.
-There are two tracks to choose from, the same two tracks which are simulated in the xref:ObsOverlay.adoc[OBS Streaming Overlay] when you are offline.
+There are two sample tracks to choose from.
 
 The btn:[Play] button allows you to toggle the simulated player between playing and paused, and the Pitch slider allows you to adjust the playback speed between –50% and +50%. The current effective tempo at the point of the track being played is displayed on the right.
 

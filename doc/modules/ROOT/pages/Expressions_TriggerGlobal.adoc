@@ -107,39 +107,6 @@ The old code-based approach described <<global-setup-expression,above>> is alway
 With this in place, every time you successfully go online, either at startup or using menu:Network[Online?], the Player Status window will open for you.
 But again, you can just use the Settings window now.
 
-Similarly, if you want the xref:ObsOverlay.adoc[OBS overlay server] to automatically start once Beat Link Trigger is online, you can use the xref:Settings.adoc#obs-overlays[Settings window].
-The old way was to add this to your Came Online expression:
-
-[source,clojure,opts=novalidate]
-----
-(overlay/run-server)
-----
-
-Another example came up in the https://deep-symmetry.zulipchat.com/#narrow/stream/275322-beat-link-trigger[community chat room], from a user who wanted to set up a turn-key lighting system that automatically started Beat Link Trigger and Carabiner.
-If you are in a situation like that, you can now use the xref:Settings.adoc#carabiner[Settings window] to accomplish your goals, but previously you’d set up a Came Online Expression to automatically open the Carabiner window and connect to it:
-
-[source,clojure,subs=attributes+,opts=novalidate]
-----
-(carabiner/show-window nil)  ;; <1>
-(carabiner/connect)  ;; <2>
-(carabiner/sync-mode :passive)  ;; <3>
-(carabiner/sync-link true)  ;; <4>
-(carabiner/align-bars true)  ;; <5>
-----
-
-<1> Opens the Carabiner window.
-
-<2> Tries to connect to the Carabiner daemon.
-
-<3> xref:Link.adoc#passive-sync[Allows] the DJ Link network to become Tempo Master for Ableton Link. The other choices are `:off` and xref:Link.adoc#syncing-triggers[`:triggers`].
-
-<4> Causes Ableton Link to actually follow the DJ Link Tempo Master.
-
-<5> Aligns Ableton Link and the DJ Link network at the level of entire four-beat measures, rather than simple beat alignment.
-
-NOTE: If you are using the above Carabiner configuration functions in an expression, you need to perform the first three steps in the order they are shown, because each will only work when the preceding step has been successfully accomplished.
-Functions 4 and 5 can be called in any order after that.
-
 [[going-offline-expression]]
 == Going Offline Expression
 

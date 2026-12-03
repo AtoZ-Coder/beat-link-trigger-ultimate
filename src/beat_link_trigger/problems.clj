@@ -5,7 +5,8 @@
   delivery or a network reconnect. Problems recorded here are logged,
   kept in a short history, and announced to listeners (such as the
   status bar in the Triggers window)."
-  (:require [taoensso.timbre :as timbre]))
+  (:require [beat-link-trigger.log-limit :as log-limit]
+            [taoensso.timbre :as timbre]))
 
 (def max-kept
   "How many recent problems we keep in memory for display."
@@ -51,14 +52,19 @@
    (record! summary nil))
   ([summary throwable]
    (try
-     (if throwable
-       (timbre/error throwable summary)
-       (timbre/error summary))
-     (let [entry     {:summary   (str summary)
-                      :detail    (when throwable (str throwable))
-                      :timestamp (System/currentTimeMillis)}
-           new-state (swap! state add-problem entry)]
-       (notify-listeners new-state))
+     ;; The same problem repeating (for example on every status packet) is
+     ;; logged and shown at most once every few seconds, but still counted.
+     (if-let [skipped (log-limit/report? [::problem (str summary)])]
+       (let [summary   (str summary (log-limit/skipped-note skipped))
+             _         (if throwable
+                         (timbre/error throwable summary)
+                         (timbre/error summary))
+             entry     {:summary   summary
+                        :detail    (when throwable (str throwable))
+                        :timestamp (System/currentTimeMillis)}
+             new-state (swap! state add-problem entry)]
+         (notify-listeners new-state))
+       (swap! state update :count inc))
      (catch Throwable t
        (timbre/error t "Problem recording problem" summary)))
    nil))
