@@ -302,7 +302,7 @@
         (do (swap! status assoc :player n :live? true)
             (reset! last-heard (System/currentTimeMillis))))
       (when (not= playing was-playing)
-        (swap! status assoc :playing? playing)
+        (swap! status assoc :playing? playing :beat (when playing (:beat @status)))
         (run-later #(doseq [t (active-targets)]
                       (send-to! t (playing-messages t playing) (if playing "Playing" "Stopped"))))))))
 
@@ -373,7 +373,7 @@
   "Replaces the settings (as saved in the preferences) and starts
   listening if needed."
   [settings]
-  (let [source             (if (#{1 2 3 4 5 6} (:source settings)) (:source settings) :master)
+  (let [source             (if (#{1 2 3 4} (:source settings)) (:source settings) :master)
         [before _after]    (swap-vals! config (constantly {:enabled? (boolean (:enabled? settings))
                                                            :source   source
                                                            :targets  (vec (keep clean-target (:targets settings)))}))]
