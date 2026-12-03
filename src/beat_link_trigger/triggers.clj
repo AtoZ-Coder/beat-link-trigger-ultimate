@@ -455,7 +455,7 @@
 
 (defn- adjust-triggers
   "Called when a trigger is added or removed to restore the proper
-  alternation of background colors and numbering. Also resize the window if it still fits the screen, and update any
+  alternation of background colors and numbering, and update any
   other user interface elements that might be affected. If the current
   dark mode state is known, it can be passed in to save a redundant
   lookup of that and the user preferences."
@@ -468,10 +468,10 @@
      (seesaw/config! (seesaw/select trigger [:#index]) :text (str trigger-index "."))
      (doseq [editor (vals (:expression-editors @(seesaw/user-data trigger)))]
        (editors/retitle editor)))
-   (let [^JFrame frame @trigger-frame]
-     (when (< 100 (- (.height (.getBounds (.getGraphicsConfiguration frame)))
-                     (.height (.getBounds frame))))
-       (.pack frame)))))
+   ;; Keep the size the user chose; the rows reflow to fit it.
+   (when-let [^JFrame frame @trigger-frame]
+     (.revalidate (.getContentPane frame))
+     (.repaint frame))))
 
 (defn- run-global-function
   "Checks whether the trigger frame has a custom function of the
@@ -553,7 +553,6 @@
       (seesaw/config! (seesaw/select @trigger-frame [:#triggers])
                       :items (remove #(= % trigger) (get-triggers)))
       (adjust-triggers)
-      (.pack ^JFrame @trigger-frame)
       true)
     (catch Exception e
       (timbre/error e "Problem deleting Trigger."))))
@@ -677,6 +676,7 @@
    (let [gear    (seesaw/button :id :gear :icon (seesaw/icon (prefs/gear-icon false)))
          panel   (mig/mig-panel
                   :id :panel
+                  :constraints ["insets 6 12 6 12, fillx" "[][][][grow][grow][][][]"]
                   :items [[(seesaw/label :id :index :text (str index ".") :user-data (random-uuid)) "align right"]
                           [(seesaw/text :id :comment :paint (partial util/paint-placeholder "Comment"))
                            "span, grow, wrap"]
@@ -686,7 +686,7 @@
                           [(seesaw/combobox :id :players :model (get-player-choices)
                                             :listen [:item-state-changed cache-value])]
 
-                          [(seesaw/label :id :status :text "Checking...")  "gap unrelated, span, wrap"]
+                          [(seesaw/label :id :status :text "Checking...")  "gap unrelated, span, wmin 0, wrap"]
 
                           ["Message:" "span 2, alignx trailing"]
                           [(seesaw/combobox :id :message :model ["OSC" "Custom"]
@@ -694,11 +694,11 @@
 
                           [(seesaw/text :id :osc-target :columns 14 :text "127.0.0.1:7000"
                                         :tip "Where to send OSC, as host:port"
-                                        :paint (partial util/paint-placeholder "host:port")) "hidemode 3"]
+                                        :paint (partial util/paint-placeholder "host:port")) "hidemode 3, growx"]
                           [(seesaw/text :id :osc-address :columns 14
                                         :text (str "/blt/trigger/" index)
                                         :tip "OSC address. Sends 1 when the trigger activates, 0 when it deactivates."
-                                        :paint (partial util/paint-placeholder "/address")) "hidemode 3"]
+                                        :paint (partial util/paint-placeholder "/address")) "hidemode 3, growx"]
 
                           [(seesaw/label :id :enabled-label :text "Enabled:") "gap unrelated"]
                           [(seesaw/combobox :id :enabled :model ["Never" "On-Air" "Custom" "Always"]
@@ -993,16 +993,29 @@
   (delay
    (seesaw/action :handler (fn [_]
                              (let [files (vec (autosave/backups (autosave/backup-dir)))
+                                   fmt   (java.text.SimpleDateFormat. "EEE d MMM  HH:mm:ss")
                                    label (fn [^java.io.File f]
-                                           (str (java.util.Date. (.lastModified f))))]
+                                           (let [mins (quot (- (System/currentTimeMillis) (.lastModified f)) 60000)]
+                                             (str (.format fmt (java.util.Date. (.lastModified f))) "   ("
+                                                  (cond (< mins 1) "just now" (< mins 120) (str mins " min ago")
+                                                        :else (str (quot mins 60) " h ago")) ")")))]
                                (if (empty? files)
                                  (seesaw/alert @trigger-frame "No automatic backups yet. One is made 30 seconds after a change."
                                                :title "Restore Backup")
-                                 (when-let [choice (JOptionPane/showInputDialog
-                                                    @trigger-frame "Replace everything with the backup from:"
-                                                    "Restore Backup" JOptionPane/QUESTION_MESSAGE nil
-                                                    (to-array (map label files)) (label (first files)))]
-                                   (load-config-file! (nth files (.indexOf ^java.util.List (mapv label files) choice)))))))
+                                 (let [lst (seesaw/listbox :model (map label files) :selection-mode :single)
+                                       _   (.setSelectedIndex ^javax.swing.JList lst 0)
+                                       d   (seesaw/dialog :parent @trigger-frame :title "Restore Backup" :modal? true
+                                                          :resizable? true :option-type :ok-cancel
+                                                          :success-fn (fn [_] (.getSelectedIndex ^javax.swing.JList lst))
+                                                          :content (mig/mig-panel
+                                                                    :constraints ["insets 12, fill" "[grow, fill]" "[]8[grow, fill]"]
+                                                                    :items [["Replace everything with the backup from:" "wrap"]
+                                                                            [(seesaw/scrollable lst) "wmin 280, hmin 120"]]))]
+                                   (seesaw/pack! d)
+                                   (.setLocationRelativeTo ^java.awt.Window d @trigger-frame)
+                                   (when-let [i (seesaw/show! d)]
+                                     (when (<= 0 i)
+                                       (load-config-file! (nth files i))))))))
                   :name "Restore Backup…")))
 
 (defn- rebuild-all-device-status
@@ -1550,7 +1563,7 @@
           triggers       (seesaw/vertical-panel :id :triggers)
           _              (rules-engine/start! latest-status-for)
           _              (autosave/start! #(merge (prefs/get-preferences) (trigger-state)))
-          scroller       (seesaw/scrollable (seesaw/vertical-panel :items [(rules-ui/section) triggers]))
+          scroller       (ui-scale/reflow-scroll (seesaw/vertical-panel :items [(rules-ui/section) triggers]))
           panel          (seesaw/border-panel :north (build-status-bar) :center scroller
                                               :user-data trigger-prefs)
           theme-callback (partial ui-theme-changed root)]
@@ -1561,7 +1574,7 @@
       (problems/add-listener! status-bar-problem-listener)
       (add-watch connection/state ::status-bar (fn [_ _ _ _] (update-status-bar)))
       (update-status-bar)
-      (util/restore-window-position root :triggers nil)
+      (ui-scale/fit-window! root :triggers {:min-w 560 :min-h 360 :default-w 900 :default-h 640})
       (seesaw/show! root)
       (check-for-parse-error)
       (prefs/register-ui-change-callback theme-callback)
@@ -1584,10 +1597,7 @@
                            (prefs/unregister-ui-change-callback theme-callback)
                            (menus/respond-to-quit-request true) ; In case it came from the OS
                            (System/exit 0))
-                         (menus/respond-to-quit-request false))))
-
-                     #{:component-moved :component-resized}
-                     (fn [_] (util/save-window-position root :triggers))))
+                         (menus/respond-to-quit-request false))))))
 
     (catch Exception e
       (timbre/error e "Problem creating Trigger window."))))

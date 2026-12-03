@@ -3,7 +3,8 @@
   send to, the frame rate, the starting hour, and whether to follow the
   active player or one chosen player. Settings are saved in the
   preferences and restored at startup."
-  (:require [beat-link-trigger.mtc :as mtc]
+  (:require [beat-link-trigger.ui-scale :as ui-scale]
+            [beat-link-trigger.mtc :as mtc]
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.util :as util]
@@ -92,13 +93,14 @@
                                                nil))))
         ^JFrame root (seesaw/frame :title "MIDI Timecode Output" :on-close :hide
                                    :content (mig/mig-panel
-                                             :items [[enabled "span, wrap"]
+                                             :constraints ["insets 16 20 16 20, fillx" "[right]8[grow, fill]"]
+                                             :items [[enabled "skip 1, wrap"]
                                                      ["MIDI output:" "align right"] [output "wrap"]
                                                      ["Frame rate:" "align right"] [fps "split 2"] ["fps" "wrap"]
                                                      ["Start hour:" "align right"] [hour "wrap"]
-                                                     [follow "span, wrap"]
+                                                     [follow "skip 1, wrap"]
                                                      ["Or follow player:" "align right"] [player "wrap"]
-                                                     [status "span, gaptop unrelated"]]))
+                                                     [status "skip 1, wmin 0, gaptop unrelated"]]))
         _          (util/set-window-icon! root)
         timer      (seesaw/timer (fn [_]
                                    (let [{:keys [source timecode]} @mtc/status
@@ -121,8 +123,7 @@
     (doseq [w [output fps player]] (seesaw/listen w :action-performed apply!))
     (seesaw/listen hour :state-changed apply!)
     (seesaw/listen root :window-closed (fn [_] (.stop ^javax.swing.Timer timer)))
-    (seesaw/pack! root)
-    (.setLocationRelativeTo root nil)
+    (ui-scale/fit-window! root :mtc-window {:min-w 360 :min-h 260})
     root))
 
 (defn show-window

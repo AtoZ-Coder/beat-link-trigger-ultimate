@@ -6,6 +6,7 @@
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.rules :as rules]
             [beat-link-trigger.rules-engine :as engine]
+            [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [clojure.string :as str]
             [seesaw.chooser :as chooser]
@@ -14,7 +15,7 @@
             [taoensso.timbre :as timbre])
   (:import [java.text SimpleDateFormat]
            [java.util Date]
-           [javax.swing BorderFactory JComponent JFrame JOptionPane JPopupMenu Timer]))
+           [javax.swing BorderFactory JComponent JFrame JOptionPane JPopupMenu JTextField Timer UIManager]))
 
 (defn- esc [s] (-> (str s) (str/replace "&" "&amp;") (str/replace "<" "&lt;") (str/replace ">" "&gt;")))
 
@@ -23,12 +24,12 @@
 
 (defn- summary-html
   [rule]
-  (str "<html><body style='width: 640px'><b>" (esc (:name rule)) "</b>&nbsp; "
+  (str "<html><b>" (esc (:name rule)) "</b>&nbsp; "
        (str/join " " (for [[kind text] (rules/summary rule)]
                        (if (= kind :kw)
                          (str "<font color='#FF9B23'><b>" text "</b></font>")
                          (esc text))))
-       "</body></html>"))
+       "</html>"))
 
 (def ^:private light-colors
   {:off palette/muted :armed palette/green :firing palette/green :problem palette/red})
@@ -47,7 +48,10 @@
   `on-change` with the chosen key."
   [pairs selected on-change]
   (let [c (seesaw/combobox :model (map second pairs))]
-    (seesaw/selection! c (label-of pairs selected))
+    ;; Never leave the box blank: an unknown value shows the first choice.
+    (if (some #(= selected (first %)) pairs)
+      (seesaw/selection! c (label-of pairs selected))
+      (.setSelectedIndex c 0))
     (seesaw/listen c :action-performed (fn [_] (on-change (key-of pairs (seesaw/selection c)))))
     c))
 
@@ -81,7 +85,7 @@
                 (:title :artist)
                 (let [f (text-field (:text c) 22 #(set-val! assoc :text %))]
                   [(combo [[:is "is"] [:contains "contains"] [:starts-with "starts with"]] (:op c) #(set-val! assoc :op %))
-                   f
+                   :br f
                    (use-loaded-button #(seesaw/text! f (str (get % (:field c)))))])
                 :track-id
                 (let [f (text-field (:id c) 8 #(set-val! assoc :id (number-or-text %)))]
@@ -122,14 +126,51 @@
             items
             [(seesaw/button :text "−" :listen [:action-performed (fn [_] (remove!))])])))
 
-(defn- row-panel [items]
-  ;; A text first item is a field label: fixed width so the controls line up.
-  (mig/mig-panel :constraints ["insets 3 0 3 0"]
-                 :items (map-indexed (fn [i x] [x (if (and (zero? i) (string? x)) "w 64!" "")]) items)))
+(defn- flow
+  "One row of controls, left to right. Wide text fields stretch with the
+  window, the − button sits at the right edge, and `:br` starts a
+  second line."
+  [items]
+  (let [items (vec items)
+        minus? #(and (instance? javax.swing.JButton %) (= "−" (seesaw/text %)))
+        br     (.indexOf ^java.util.List items :br)
+        ;; Keep the − button at the end of the first line.
+        items  (if (and (pos? br) (minus? (peek items)))
+                 (vec (concat (subvec items 0 br) [(peek items)] (subvec items br (dec (count items)))))
+                 items)]
+    (mig/mig-panel
+     :constraints ["insets 0, nogrid, fillx, hidemode 3"]
+     :items (keep-indexed
+             (fn [i x]
+               (when-not (= :br x)
+                 (let [br?   (= :br (get items (inc i)))
+                       base  (cond
+                               (and (instance? JTextField x) (>= (.getColumns ^JTextField x) 12)) "growx, wmin 80"
+                               (minus? x) "gapleft push"
+                               :else "")]
+                   [x (str base (when br? ", wrap"))])))
+             items))))
 
-(defn- header [html]
-  (seesaw/label :text (str "<html>" html "</html>") :font "SansSerif-PLAIN-15"
-                :border (BorderFactory/createEmptyBorder 16 0 4 0)))
+(defn- grid-row
+  "A labelled row of the editor: the label in the left column, controls
+  in the right one."
+  [label items]
+  [[(if (string? label) (seesaw/label :text label) label) "top, gaptop 4"]
+   [(flow items) "growx"]])
+
+(defn- note-row
+  "Muted explanation under a row, wrapping to the window width."
+  [text]
+  [["" ""] [(ui-scale/wrapping-text text :foreground palette/muted) "growx, wmin 0"]])
+
+(defn- header
+  "A section title spanning the editor, with a rule line after it."
+  [kw text]
+  [[(mig/mig-panel :constraints ["insets 0, fillx"]
+                   :items [[(seesaw/label :text (str "<html><font color='#FF9B23'><b>" kw "</b></font>&nbsp; " text "</html>")
+                                          :font "SansSerif-PLAIN-14") ""]
+                           [(seesaw/separator) "growx, pushx, gapleft 8"]])
+    "span 2, growx, gaptop 18, gapbottom 4"]])
 
 (defn edit-rule!
   "Opens the editor for `rule` in `layer` (`:house` or `:dj`), or for a
@@ -137,9 +178,10 @@
   [layer rule]
   (let [draft    (atom (or rule (rules/new-rule)))
         ticks    (atom [])
-        ^JComponent body (seesaw/vertical-panel :border (BorderFactory/createEmptyBorder 12 16 12 16))
+        ^JComponent body (mig/mig-panel :constraints ["insets 14 16 14 16, fillx, wrap 2, hidemode 3"
+                                                      "[right, 64::]12[grow, fill]" "[]6[]"])
         problems (seesaw/label :text " " :foreground palette/red)
-        now-l    (seesaw/label :text " ")
+        now-l    (seesaw/label :text " " :foreground palette/muted)
         save-b   (seesaw/button :text "Save")
         test-t   (seesaw/button :text "Test THEN")
         test-e   (seesaw/button :text "Test AT END")
@@ -157,17 +199,21 @@
         shape-in! (fn [path] (fn [f & args] (apply swap! draft update-in path f args) (@rebuild!)))
         drop-at  (fn [path i] (fn [] (swap! draft update-in path (fn [v] (vec (concat (take i v) (drop (inc i) v)))))
                                 (@rebuild!)))
+        add-button (fn [text f] (flow [(seesaw/button :text text :listen [:action-performed (fn [_] (f) (@rebuild!))])]))
         actions  (fn [path]
                    (let [names (keys (engine/targets))]
                      (concat
-                      (map-indexed (fn [i a] (row-panel (action-row a names (set-in! (conj path i)) (shape-in! (conj path i))
-                                                                    (drop-at path i))))
-                                   (get-in @draft path))
-                      [(seesaw/button :text "+ Add action"
-                                      :listen [:action-performed
-                                               (fn [_] (swap! draft update-in path (fnil conj [])
-                                                              (rules/new-action :osc (or (first names) "")))
-                                                 (@rebuild!))])])))
+                      (mapcat (fn [i a]
+                                (let [[kind target & more] (action-row a names (set-in! (conj path i))
+                                                                       (shape-in! (conj path i)) (drop-at path i))
+                                      minus (last more)
+                                      details (butlast more)]
+                                  (grid-row (seesaw/label :text (str (inc i) ".") :foreground palette/muted)
+                                            (concat [kind target minus] (when (seq details) (cons :br details))))))
+                              (range) (get-in @draft path))
+                      [["" ""] [(add-button "+ Add action"
+                                            #(swap! draft update-in path (fnil conj [])
+                                                    (rules/new-action :osc (or (first names) "")))) ""]])))
         ^JFrame frame (seesaw/frame :title (if rule (str "Edit Rule: " (:name rule)) "New Rule") :on-close :dispose)]
     (reset! rebuild!
             (fn []
@@ -179,53 +225,53 @@
                 (seesaw/config!
                  body :items
                  (concat
-                  [(row-panel ["Name:" (text-field (:name d) 30 #((set-in! [:name]) (constantly %)))])
-                   (row-panel (concat
-                               ["Fires:" (combo [[:while "While true"] [:moment "At a moment"]] (:fires d)
-                                                #((shape-in! [:fires]) (constantly %)))]
-                               (when moment
-                                 [(combo rules/event-types (:type event)
-                                         #((shape-in! [:event]) (constantly {:type % :n 1 :ms 0})))])
-                               (when moment
-                                 (case (:type event)
-                                   :hot-cue [(combo hot-cues (:n event) #((set-in! [:event :n]) (constantly %)))]
-                                   :time    [(text-field (rules/format-time (:ms event)) 6
-                                                         #((set-in! [:event :ms]) (constantly (or (rules/parse-time %) %))))
-                                             "(m:ss)"]
-                                   (:memory-cue :bar :every-bars)
-                                   [(text-field (:n event) 5 #((set-in! [:event :n]) (constantly (number-or-text %))))]
-                                   []))
-                               [(seesaw/label :foreground palette/muted
-                                              :text (if moment "Fires once when this happens while the conditions hold."
-                                                        "Starts when all conditions are true, ends when any is false."))]))
-                   (header "<font color='#FF9B23'><b>WHEN</b></font> all of these are true")
-                   (row-panel ["Player:" (combo [[:any "Any player"] [:master "Master"] [1 "Player 1"] [2 "Player 2"]
-                                                 [3 "Player 3"] [4 "Player 4"]]
-                                                (:player d) #((set-in! [:player]) (constantly %)))])]
-                  (map-indexed (fn [i c] (row-panel (cons (nth tick-ls i)
-                                                          (condition-row c (set-in! [:conditions i])
-                                                                         (shape-in! [:conditions i])
-                                                                         (drop-at [:conditions] i)))))
-                               (:conditions d))
-                  [(seesaw/button :text "+ Add condition"
-                                  :listen [:action-performed (fn [_] (swap! draft update :conditions conj
-                                                                            (rules/new-condition :title))
-                                                               (@rebuild!))])
-                   (header "<font color='#FF9B23'><b>THEN</b></font> sent when the rule fires")]
+                  (grid-row "Name" [(text-field (:name d) 24 #((set-in! [:name]) (constantly %)))])
+                  (grid-row "Fires"
+                            (concat
+                             [(combo [[:while "While true"] [:moment "At a moment"]] (:fires d)
+                                     #((shape-in! [:fires]) (constantly %)))]
+                             (when moment
+                               [(combo rules/event-types (:type event)
+                                       #((shape-in! [:event]) (constantly {:type % :n 1 :ms 0})))])
+                             (when moment
+                               (case (:type event)
+                                 :hot-cue [(combo hot-cues (:n event) #((set-in! [:event :n]) (constantly %)))]
+                                 :time    [(text-field (rules/format-time (:ms event)) 6
+                                                       #((set-in! [:event :ms]) (constantly (or (rules/parse-time %) %))))
+                                           "m:ss"]
+                                 (:memory-cue :bar :every-bars)
+                                 [(text-field (:n event) 5 #((set-in! [:event :n]) (constantly (number-or-text %))))]
+                                 []))))
+                  (note-row (if moment "Fires once when this happens while the conditions hold."
+                                "Starts when all conditions are true, ends when any is false."))
+                  (header "WHEN" "all of these are true")
+                  (grid-row "Player" [(combo [[:any "Any player"] [:master "Master"] [1 "Player 1"] [2 "Player 2"]
+                                              [3 "Player 3"] [4 "Player 4"]]
+                                             (:player d) #((set-in! [:player]) (constantly %)))])
+                  (mapcat (fn [i c] (grid-row (nth tick-ls i)
+                                              (condition-row c (set-in! [:conditions i]) (shape-in! [:conditions i])
+                                                             (drop-at [:conditions] i))))
+                          (range) (:conditions d))
+                  [["" ""] [(add-button "+ Add condition" #(swap! draft update :conditions conj
+                                                                  (rules/new-condition :title))) ""]]
+                  (header "THEN" "sent when the rule fires")
                   (actions [:then])
-                  [(header (str "<font color='#FF9B23'><b>AT END</b></font> "
-                                            (if moment "sent after the time below, or when the track stops"
-                                                "sent when the rule stops being true, or its player goes offline")))
-                   (row-panel (concat
-                               [(combo [[:undo "Undo THEN (numbers back to 0, playbacks released)"]
-                                        [:actions "These actions"] [:none "Nothing"]]
-                                       (get-in d [:end :mode]) #((shape-in! [:end :mode]) (constantly %)))]
-                               (when moment
-                                 [" after" (text-field (get-in d [:end :after]) 4
-                                                       #((set-in! [:end :after]) (constantly (number-or-text %))))
-                                  (combo [[:beats "beats"] [:seconds "seconds"]] (get-in d [:end :after-unit] :beats)
-                                         #((set-in! [:end :after-unit]) (constantly %)))
-                                  (seesaw/label :foreground palette/muted :text "(0 = when the track stops)")])))]
+                  (header "AT END" (if moment "sent after the time below, or when the track stops"
+                                       "sent when the rule stops being true, or its player goes offline"))
+                  (grid-row "Do"
+                            (concat
+                             [(combo [[:undo "Undo THEN"] [:actions "Send these actions"] [:none "Nothing"]]
+                                     (get-in d [:end :mode]) #((shape-in! [:end :mode]) (constantly %)))]
+                             (when moment
+                               ["after" (text-field (get-in d [:end :after]) 4
+                                                    #((set-in! [:end :after]) (constantly (number-or-text %))))
+                                (combo [[:beats "beats"] [:seconds "seconds"]] (get-in d [:end :after-unit] :beats)
+                                       #((set-in! [:end :after-unit]) (constantly %)))])))
+                  (note-row (str (case (get-in d [:end :mode])
+                                   :actions "Sends the actions below."
+                                   :none    "Sends nothing."
+                                   "Sets numbers sent by THEN back to 0 and releases playbacks.")
+                                 (when moment " An after time of 0 waits until the track stops.")))
                   (when (= :actions (get-in d [:end :mode])) (actions [:end :actions]))))
                 (check!)
                 (.revalidate body)
@@ -261,20 +307,20 @@
       (seesaw/listen frame :window-closed (fn [_] (.stop ^Timer timer))))
     (seesaw/config! frame :content
                     (seesaw/border-panel
-                     :center (seesaw/scrollable (seesaw/border-panel :north body) :hscroll :as-needed)
-                     :south (mig/mig-panel :constraints ["insets 8 16 12 16, fillx"]
-                                           :items [[now-l "span, wrap"]
-                                                   [problems "span, growx, wrap"]
-                                                   [test-t ""] [test-e ""]
-                                                   [(seesaw/button :text "Cancel"
-                                                                   :listen [:action-performed (fn [_] (seesaw/dispose! frame))])
-                                                    "gapleft push"]
-                                                   [save-b ""]])))
+                     :center (ui-scale/reflow-scroll body)
+                     :south (mig/mig-panel
+                             :constraints ["insets 10 16 14 16, fillx"]
+                             :border (BorderFactory/createMatteBorder 1 0 0 0 ^java.awt.Color (UIManager/getColor "Separator.foreground"))
+                             :items [[now-l "span, wmin 0, wrap"]
+                                     [problems "span, growx, wmin 0, wrap"]
+                                     [test-t "sg b"] [test-e "sg b"]
+                                     [(seesaw/button :text "Cancel"
+                                                     :listen [:action-performed (fn [_] (seesaw/dispose! frame))])
+                                      "gapleft push, sg b"]
+                                     [save-b "sg b"]])))
     (util/set-window-icon! frame)
     (.setDefaultButton (.getRootPane frame) save-b)
-    (.pack frame)
-    (.setSize frame (max 760 (min 1000 (.getWidth frame))) (min 760 (+ 40 (.getHeight frame))))
-    (.setLocationRelativeTo frame nil)
+    (ui-scale/fit-window! frame :rule-editor {:min-w 520 :min-h 420 :default-w 720 :default-h 700})
     (seesaw/show! frame)))
 
 ;;; The Rule Log window.
@@ -290,7 +336,9 @@
                          (let [area (seesaw/text :multi-line? true :editable? false :font "Monospaced-PLAIN-12")
                                fmt  (SimpleDateFormat. "HH:mm:ss")
                                f    (seesaw/frame :title "Rule Log" :on-close :hide
-                                                  :content (seesaw/scrollable area) :size [800 :by 400])
+                                                  :content (seesaw/border-panel
+                                                            :border 12
+                                                            :center (seesaw/scrollable area)))
                                shown (atom nil)]
                            (seesaw/timer (fn [_]
                                            (let [l @engine/rule-log]
@@ -304,6 +352,8 @@
                                            nil)
                                          :delay 500)
                            (util/set-window-icon! f)
+                           (seesaw/config! area :rows 16 :columns 80)
+                           (ui-scale/fit-window! f :rule-log {:min-w 360 :min-h 200})
                            (reset! log-window f)))]
        (seesaw/show! f)
        (.toFront f))
@@ -378,11 +428,12 @@
     (swap! lights assoc (:id rule) [light status])
     (seesaw/listen on :item-state-changed (fn [_] (update-rule #(assoc % :enabled? (seesaw/value on)))))
     (mig/mig-panel
-     :constraints ["insets 4 8 4 8, fillx"]
-     :items [[(seesaw/label :text (if (= layer :house) "HOUSE" "DJ")
-                            :foreground (if (= layer :house) palette/green palette/amber)) "w 50!"]
+     :constraints ["insets 6 12 6 12, fillx"]
+     :border (BorderFactory/createMatteBorder 0 0 1 0 ^java.awt.Color (UIManager/getColor "Separator.foreground"))
+     :items [[(seesaw/label :text (if (= layer :house) "HOUSE" "DJ") :font "SansSerif-BOLD-11"
+                            :foreground (if (= layer :house) palette/green palette/amber)) "w 46!"]
              [on ""]
-             [(seesaw/label :text (summary-html rule)) "growx, pushx"]
+             [(seesaw/label :text (summary-html rule) :tip (summary-html rule)) "growx, pushx, wmin 0"]
              [(seesaw/button :text "Edit…" :enabled? (not locked?)
                              :listen [:action-performed (fn [_] (edit-rule! layer rule))]) ""]
              [(seesaw/button :text "Delete" :enabled? (not locked?)
@@ -395,7 +446,7 @@
                                           (engine/change! update layer (fn [rs] (vec (remove #(= (:id %) (:id rule)) rs))))))])
               ""]
              [light "wrap"]
-             ["" ""] ["" ""] [status "span"]])))
+             [status "skip 2, span, wmin 0"]])))
 
 (defn section
   "The Rules panel shown at the top of the Triggers window."
@@ -416,17 +467,28 @@
         new-h    (seesaw/button :text "+ House rule")
         new-d    (seesaw/button :text "+ DJ rule")
         ^JComponent panel (mig/mig-panel
-                  :constraints ["fillx, insets 10 12 6 12"]
-                  :items [[(seesaw/label :text "<html><b>Rules</b></html>"
-                                         :tip "Rules send OSC and Avolites commands to IP:port or the targets in Network > Tempo Out.")
-                           "split, span"]
-                          [house-l "gapleft 12"] ["DJ set:" "gapleft 18"] [sets ""] [unsaved ""] [set-b ""]
-                          [new-h "gapleft 18"] [new-d ""]
-                          [(seesaw/button :text "Log" :tip "The last 50 things rules sent"
-                                          :listen [:action-performed (fn [_] (show-log))]) ""]
-                          [lock "gapleft push, wrap"]
-                          [rows "span, growx, wrap"]
-                          [(seesaw/label :text "<html><b>Code triggers</b></html>") "span, gaptop 10"]])
+                  :constraints ["fillx, wrap 1, insets 12 12 6 12" "[grow, fill]"]
+                  :items [[(mig/mig-panel
+                            :constraints ["insets 0, nogrid, fillx"]
+                            :items [[(seesaw/label :text "Rules" :font "SansSerif-BOLD-15"
+                                                   :tip "Rules send OSC and Avolites commands to IP:port or the targets in Network > Tempo Out.")
+                                     ""]
+                                    [house-l "gapleft 12"]
+                                    [lock "gapleft push"]
+                                    [(seesaw/button :text "Log" :tip "The last 50 things rules sent"
+                                                    :listen [:action-performed (fn [_] (show-log))]) ""]])
+                           ""]
+                          [(mig/mig-panel
+                            :constraints ["insets 0, nogrid, fillx, hidemode 3"]
+                            :items [["DJ set:" ""] [sets "wmin 90"] [unsaved ""] [set-b ""]
+                                    [new-h "gapleft push"] [new-d ""]])
+                           ""]
+                          [rows "gaptop 6"]
+                          [(mig/mig-panel
+                            :constraints ["insets 0, fillx"]
+                            :items [[(seesaw/label :text "Code triggers" :font "SansSerif-BOLD-15") ""]
+                                    [(seesaw/separator) "growx, pushx, gapleft 8"]])
+                           "gaptop 12"]])
         refresh! (fn []
                    (let [{:keys [house dj set-name locked?] :as c} @engine/config
                          names (sort (keys (:sets c)))]

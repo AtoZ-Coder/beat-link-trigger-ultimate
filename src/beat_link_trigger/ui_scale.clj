@@ -12,7 +12,10 @@
            [java.awt Component Dialog Frame GraphicsDevice GraphicsEnvironment KeyboardFocusManager
             KeyEventDispatcher Rectangle Toolkit Window]
            [java.awt.event InputEvent KeyEvent]
-           [javax.swing RootPaneContainer SwingUtilities]))
+           [java.awt BorderLayout Dimension]
+           [javax.swing JComponent JPanel JScrollPane JTextArea RootPaneContainer Scrollable SwingConstants
+            SwingUtilities]
+           [javax.swing.border EmptyBorder]))
 
 (def zoom-steps
   "The zoom factors that Zoom In and Zoom Out step through."
@@ -383,3 +386,62 @@
 
                  :else false)
                false))))))))
+
+;; Shared window building blocks, so every window resizes the same way:
+;; content reflows to the window width instead of scrolling sideways,
+;; and the window comes back at the size and place it was left.
+
+(defn reflow-scroll
+  "Wraps `content` in a scroll pane that only scrolls up and down. The
+  content is laid out at the width of the window, so rows grow and
+  shrink with it. It only scrolls sideways when the window is narrower
+  than the content's minimum width."
+  ^JScrollPane [^JComponent content]
+  (let [holder (proxy [JPanel Scrollable] [(BorderLayout.)]
+                 (getPreferredScrollableViewportSize [] (.getPreferredSize ^JPanel this))
+                 (getScrollableUnitIncrement [_ _ _] (int 16))
+                 (getScrollableBlockIncrement [^Rectangle r orientation _]
+                   (int (if (= orientation SwingConstants/VERTICAL) (.height r) (.width r))))
+                 (getScrollableTracksViewportWidth []
+                   (let [^Component parent (.getParent ^JPanel this)]
+                     (boolean (and parent (>= (.getWidth parent) (.width (.getMinimumSize ^JPanel this)))))))
+                 (getScrollableTracksViewportHeight [] false))]
+    (.add ^JPanel holder content BorderLayout/NORTH)
+    (doto (JScrollPane. holder JScrollPane/VERTICAL_SCROLLBAR_AS_NEEDED JScrollPane/HORIZONTAL_SCROLLBAR_AS_NEEDED)
+      (.setBorder (EmptyBorder. 0 0 0 0))
+      (-> .getVerticalScrollBar (.setUnitIncrement 16)))))
+
+(defn wrapping-text
+  "Read-only text that wraps to the width it is given, for hints and
+  explanations that would otherwise force a window to be wide."
+  ^JTextArea [text & {:keys [foreground]}]
+  (doto (JTextArea. (str text))
+    (.setLineWrap true)
+    (.setWrapStyleWord true)
+    (.setEditable false)
+    (.setFocusable false)
+    (.setOpaque false)
+    (.setColumns 12)
+    (.setBorder (EmptyBorder. 0 0 0 0))
+    (.setFont (.getFont (javax.swing.UIManager/getDefaults) "Label.font"))
+    (cond-> foreground (.setForeground foreground))))
+
+(defn fit-window!
+  "Makes `frame` resizable and maximizable, with a minimum size of
+  `min-w` by `min-h`. It opens at the size and on the display it was
+  last left (saved under the keyword `k`), or else packed to its
+  content, at least `default-w` by `default-h`, no bigger than the
+  screen, centered on `parent`."
+  [^Frame frame k {:keys [min-w min-h default-w default-h parent] :or {min-w 360 min-h 240}}]
+  (.setResizable frame true)
+  (.setMinimumSize frame (Dimension. (int min-w) (int min-h)))
+  (.pack frame)
+  (let [^Rectangle screen (.getMaximumWindowBounds (GraphicsEnvironment/getLocalGraphicsEnvironment))]
+    (.setSize frame
+              (int (min (.width screen) (max (.getWidth frame) (or default-w 0) min-w)))
+              (int (min (.height screen) (max (.getHeight frame) (or default-h 0) min-h)))))
+  (.setLocationRelativeTo frame parent)
+  (when (get @util/window-positions k)
+    (restore-window frame k parent))
+  (remember-window frame k true)
+  frame)

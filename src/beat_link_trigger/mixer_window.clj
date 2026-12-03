@@ -3,7 +3,8 @@
   is available, and the Pro DJ Link on-air flags in every case. When no
   MIDI source is found it says so in one line and keeps showing what
   the network gives us."
-  (:require [beat-link-trigger.mixer :as mixer]
+  (:require [beat-link-trigger.ui-scale :as ui-scale]
+            [beat-link-trigger.mixer :as mixer]
             [beat-link-trigger.mixer-bridge-install :as install]
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.util :as util]
@@ -204,21 +205,22 @@
         ^JFrame frame (seesaw/frame
                   :title "Set Up Router" :on-close :dispose
                   :content (mig/mig-panel
-                            :items [[(str "<html>Plug the A9 into the router's USB port. Type the router's address "
-                                          "and its admin password, then press Install.<br>You only do this once. "
-                                          "The router needs the Internet the first time.</html>") "span, wrap, width 460"]
+                            :constraints ["insets 16 20 16 20, fill" "[right]8[grow, fill]" "[][][][][]12[grow, fill]"]
+                            :items [[(ui-scale/wrapping-text
+                                      (str "Plug the A9 into the router's USB port. Type the router's address "
+                                           "and its admin password, then press Install. You only do this once. "
+                                           "The router needs the Internet the first time.")) "span, growx, wmin 0, wrap"]
                                     ["Router address:" "align right"] [host "wrap"]
                                     ["User:" "align right"] [user "wrap"]
                                     ["Password:" "align right"] [password "wrap"]
                                     [(seesaw/button :text "Install / Update"
                                                     :listen [:action (fn [_] (run install/install!))])
-                                     "span, split 2, gaptop related"]
+                                     "skip 1, split 2, growx 0, gaptop related"]
                                     [(seesaw/button :text "Remove from Router"
                                                     :listen [:action (fn [_] (run install/remove!))]) "wrap"]
-                                    [(seesaw/scrollable log) "span, grow, push"]]))]
+                                    [(seesaw/scrollable log) "span, grow, push, hmin 80"]]))]
     (util/set-window-icon! frame)
-    (seesaw/pack! frame)
-    (.setLocationRelativeTo frame parent)
+    (ui-scale/fit-window! frame :router-setup {:min-w 420 :min-h 360 :default-w 560 :default-h 440 :parent parent})
     (seesaw/show! frame)))
 
 (defn- create-window
@@ -244,23 +246,22 @@
                                        :midi-channel (when (number? ch) ch)})))
         setup   (seesaw/button :text "Set Up Router...")
         ^JFrame root (seesaw/frame :title "Mixer" :on-close :hide
-                                   :size [820 :by 620]
                                    :content (seesaw/border-panel
                                              :center canvas
                                              :south (mig/mig-panel
+                                                     :constraints ["insets 8 16 12 16"]
                                                      :items [[usb "wrap"]
                                                              [osc "split 3"] [port] [setup "gapleft unrelated, wrap"]
                                                              ["MIDI channel:" "split 2"] [channel "wrap"]])))
         timer   (seesaw/timer (fn [_] (when (.isShowing root) (.repaint canvas)) nil) :delay 50)]
     (util/set-window-icon! root)
-    (.setMinimumSize root (java.awt.Dimension. 520 420))
     (seesaw/selection! channel (or (:midi-channel cfg) "Any"))
     (doseq [w [usb osc]] (seesaw/listen w :item-state-changed apply!))
     (seesaw/listen channel :action-performed apply!)
     (seesaw/listen port :state-changed apply!)
     (seesaw/listen setup :action (fn [_] (router-dialog root)))
     (seesaw/listen root :window-closed (fn [_] (.stop ^javax.swing.Timer timer)))
-    (.setLocationRelativeTo root nil)
+    (ui-scale/fit-window! root :mixer-window {:min-w 520 :min-h 420 :default-w 820 :default-h 620})
     root))
 
 (defn show-window

@@ -1,7 +1,8 @@
 (ns beat-link-trigger.settings
   "Provides the user interface for configuring some Beat Link Trigger
   preferences."
-  (:require [beat-link-trigger.players :as players]
+  (:require [beat-link-trigger.ui-scale :as ui-scale]
+            [beat-link-trigger.players :as players]
             [beat-link-trigger.prefs :as prefs]
             [clojure.set :as set]
             [clojure.string :as str]
@@ -41,6 +42,7 @@
     (let [^JFrame root   (seesaw/frame :title "Beat Link Trigger Settings" :on-close :dispose :resizable? true)
           defaults       (prefs/get-preferences)
           settings-panel (mig/mig-panel
+                          :constraints ["insets 16 20 16 20"]
                           :items [[(seesaw/label :text "User Interface Theme:") "align right"]
                                   [(seesaw/combobox :id :theme
                                                     :model (sort (keys prefs/ui-themes))
@@ -84,9 +86,7 @@
       (reset! settings-window root)
       (seesaw/listen root :window-closed (fn [_] (reset! settings-window nil)))
       (seesaw/config! root :content settings-panel)
-      (seesaw/pack! root)
-      (.setResizable root false)
-      (.setLocationRelativeTo root nil) ; TODO: Save/restore this window position?
+      (ui-scale/fit-window! root :settings {:min-w 320 :min-h 200})
       root)))
 
 (defn show-dialog

@@ -10,7 +10,8 @@
   same subnet as the player. Any subnet works (10.x.x.x, 2.x.x.x,
   169.254.x.x, 192.168.x.x and so on). Typing a player's address in
   does not connect to it directly: it tells you what is in the way."
-  (:require [beat-link-trigger.connection :as connection]
+  (:require [beat-link-trigger.ui-scale :as ui-scale]
+            [beat-link-trigger.connection :as connection]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.util :as util]
             [clojure.string :as str]
@@ -414,10 +415,8 @@
                                          (.stop timer)
                                          (swap! line-listeners disj on-line)
                                          (reset! window nil)))
-    (seesaw/listen root #{:component-moved :component-resized}
-                   (fn [_] (util/save-window-position root :network-activity)))
-    (.setSize root 900 640)
-    (util/restore-window-position root :network-activity trigger-frame)
+    (ui-scale/fit-window! root :network-activity {:min-w 480 :min-h 320 :default-w 900 :default-h 640
+                                                  :parent trigger-frame})
     (check-reachability!)
     (.start timer)
     (reset! window root)

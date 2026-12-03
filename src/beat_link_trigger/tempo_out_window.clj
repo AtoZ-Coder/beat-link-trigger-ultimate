@@ -6,6 +6,7 @@
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.tempo-out :as tempo-out]
+            [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [clojure.string :as str]
             [seesaw.core :as seesaw]
@@ -46,16 +47,16 @@
   [[:master "Master player"] [1 "Player 1"] [2 "Player 2"] [3 "Player 3"] [4 "Player 4"]])
 
 (def ^:private hints
-  {:resolume (str "<html>In Resolume: Preferences &gt; OSC, turn on OSC Input (port 7000 by default).<br>"
-                  "Resync on bar 1 lines Resolume's beat up with the DJ's downbeat.</html>")
-   :ma3      (str "<html>In grandMA3: Menu &gt; In &amp; Out &gt; OSC, add a line with Receive and Receive Command on.<br>"
-                  "Use its port (8000 by default) and prefix (address /gma3/cmd for prefix gma3, /cmd for none).<br>"
-                  "Speed masters run 0 to 225 BPM. The BPM is sent on change and every 5 seconds.</html>")
-   :titan    (str "<html>Titan has no OSC tempo input, so this uses its Web API: the console's IP, port 4430.<br>"
-                  "1612 is BPM Master 1 (1616, 1620, 1624 are Masters 2 to 4). {bpm} is replaced by the tempo.<br>"
-                  "These IDs can change between Titan versions: if Test does nothing, check the ID on your console.<br>"
-                  "The BPM is sent on change and every 5 seconds. Press Test and watch the BPM master.</html>")
-   :osc      (str "<html>Sends prefix/bpm as a float. In TouchDesigner, read it with an OSC In CHOP on the same port.</html>")})
+  {:resolume (str "In Resolume: Preferences > OSC, turn on OSC Input (port 7000 by default). "
+                  "Resync on bar 1 lines Resolume's beat up with the DJ's downbeat.")
+   :ma3      (str "In grandMA3: Menu > In & Out > OSC, add a line with Receive and Receive Command on. "
+                  "Use its port (8000 by default) and prefix (address /gma3/cmd for prefix gma3, /cmd for none). "
+                  "Speed masters run 0 to 225 BPM. The BPM is sent on change and every 5 seconds.")
+   :titan    (str "Titan has no OSC tempo input, so this uses its Web API: the console's IP, port 4430. "
+                  "1612 is BPM Master 1 (1616, 1620, 1624 are Masters 2 to 4). {bpm} is replaced by the tempo. "
+                  "These IDs can change between Titan versions: if Test does nothing, check the ID on your console. "
+                  "The BPM is sent on change and every 5 seconds. Press Test and watch the BPM master.")
+   :osc      "Sends prefix/bpm as a float. In TouchDesigner, read it with an OSC In CHOP on the same port."})
 
 (defn- escape-html [^String s]
   (-> s (str/replace "&" "&amp;") (str/replace "<" "&lt;") (str/replace ">" "&gt;")))
@@ -103,8 +104,8 @@
         targets    (seesaw/listbox :model model)
         add-kind   (seesaw/combobox :model (map :label tempo-out/kinds))
         add-btn    (seesaw/button :text "Add…")
-        empty-l    (seesaw/label :foreground palette/muted
-                                 :text "<html>No targets yet. Pick the software, press Add…<br>and type its name and IP:port.</html>")
+        empty-l    (ui-scale/wrapping-text "No targets yet. Pick the software, press Add… and type its name and IP:port."
+                                           :foreground palette/muted)
         remove-btn (seesaw/button :text "Remove")
         ;; Editor for the selected target.
         name-f     (seesaw/text :columns 16)
@@ -119,22 +120,24 @@
         down-f     (seesaw/checkbox :text "Downbeat (prefix/downbeat)")
         play-f     (seesaw/checkbox :text "Playing 1/0 (prefix/playing)")
         problem    (seesaw/label :text " " :foreground palette/red)
-        hint       (seesaw/label :text " " :foreground palette/muted)
+        hint       (ui-scale/wrapping-text " " :foreground palette/muted)
         test-btn   (seesaw/button :text "Test (send 120.0)")
         editor     (mig/mig-panel
-                    :constraints ["hidemode 3"]
-                    :items [["Name:" "align right"] [name-f "growx, wrap"]
-                            ["" ""] [on-f "wrap"]
-                            ["Host:port:" "align right"] [host-f "growx, wrap"]
-                            [addr-label "align right"] [addr-f "growx, wrap"]
+                    :constraints ["hidemode 3, fillx, insets 0" "[right]8[grow]"]
+                    ;; Hidden rows vanish completely (hidemode 3), so each lone control
+                    ;; skips the label column itself instead of using a blank label.
+                    :items [["Name:" "align right"] [name-f "growx, wmin 80, wrap"]
+                            [on-f "skip 1, wrap"]
+                            ["Host:port:" "align right"] [host-f "growx, wmin 80, wrap"]
+                            [addr-label "align right"] [addr-f "growx, wmin 80, wrap"]
                             [master-l "align right"] [master-f "wrap"]
-                            ["" ""] [resync-f "wrap"]
-                            ["" ""] [beat-f "wrap"]
-                            ["" ""] [down-f "wrap"]
-                            ["" ""] [play-f "wrap"]
-                            ["" ""] [test-btn "wrap"]
-                            [problem "span, wrap"]
-                            [hint "span"]])
+                            [resync-f "skip 1, wrap"]
+                            [beat-f "skip 1, wrap"]
+                            [down-f "skip 1, wrap"]
+                            [play-f "skip 1, wrap"]
+                            [test-btn "skip 1, gaptop 6, wrap"]
+                            [problem "span, growx, wmin 0, wrap"]
+                            [hint "span, growx, wmin 0, gaptop 6"]])
         loading?   (atom false)  ; True while filling the editor, so that isn't saved as an edit.
         selected   (fn [] (when-let [id (seesaw/selection targets)] (target-by-id id)))
         reload-list (fn [select-id]
@@ -160,7 +163,6 @@
                             (let [kind (:kind t)]
                               (seesaw/text! addr-label (case kind :ma3 "Command address:" :titan "Web API path:"
                                                              "Address prefix:"))
-                              (seesaw/config! addr-f :columns (if (= kind :titan) 40 16))
                               (doseq [w [addr-label addr-f]] (seesaw/config! w :visible? (not= kind :resolume)))
                               (doseq [w [master-l master-f]] (seesaw/config! w :visible? (= kind :ma3)))
                               (seesaw/config! resync-f :visible? (= kind :resolume))
@@ -191,14 +193,22 @@
                          (.repaint ^JList targets))))
         ^JFrame root (seesaw/frame :title "Tempo Out" :on-close :hide
                                    :content (mig/mig-panel
-                                             :constraints ["insets 12 16 12 16, hidemode 3"]
-                                             :items [[enabled "split 3"] ["   Source:" ""] [source "wrap"]
-                                                     [bpm-label "span, gaptop 6, gapbottom 6, wrap"]
-                                                     ["Targets" "split 4"] [add-kind "gapleft 12"] [add-btn ""]
-                                                     [remove-btn "wrap"]
-                                                     [(seesaw/scrollable targets :hscroll :never) "w 380!, h 200!, top"]
-                                                     [empty-l "top, wrap"]
-                                                     [editor "top, wrap"]]))
+                                             :constraints ["insets 12, fill, hidemode 3"
+                                                           "[grow 40, fill, 220::]16[grow 60, fill, 260::]"
+                                                           "[][]8[][grow, fill]"]
+                                             :items [[(mig/mig-panel :constraints ["insets 0"]
+                                                                     :items [[enabled ""] ["Source:" "gapleft 24"] [source ""]])
+                                                      "span, wrap"]
+                                                     [bpm-label "span, wrap"]
+                                                     [(mig/mig-panel :constraints ["insets 0"]
+                                                                     :items [[(seesaw/label :text "Targets" :font "SansSerif-BOLD-14") ""]
+                                                                             [add-kind "gapleft 12"] [add-btn ""]
+                                                                             [remove-btn "gapleft 12"]])
+                                                      "span, wrap"]
+                                                     [(seesaw/scrollable targets :hscroll :never) "hmin 120"]
+                                                     [(seesaw/border-panel :north empty-l
+                                                                           :center (ui-scale/reflow-scroll editor))
+                                                      ""]]))
         timer      (seesaw/timer (fn [_]
                                    (let [[text color] (source-text)]
                                      (seesaw/config! bpm-label :text text :foreground color))
@@ -231,8 +241,7 @@
                          (if (osc-out/parse-target host-port)
                            (let [t (assoc (tempo-out/new-target kind (str/trim (seesaw/text n))) :host-port host-port)]
                              (change-config! update :targets conj t)
-                             (reload-list (:id t))
-                             (seesaw/pack! root))
+                             (reload-list (:id t)))
                            (seesaw/alert root (str "\"" host-port "\" is not an IP:port like 192.168.1.50:7000.")))))))
     (seesaw/listen remove-btn :action-performed
                    (fn [_]
@@ -251,8 +260,7 @@
     (show-target)
     (check)
     (seesaw/listen root :window-closed (fn [_] (.stop ^Timer timer)))
-    (seesaw/pack! root)
-    (.setLocationRelativeTo root nil)
+    (ui-scale/fit-window! root :tempo-out {:min-w 560 :min-h 380 :default-w 880 :default-h 520})
     root))
 
 (defn show-window
