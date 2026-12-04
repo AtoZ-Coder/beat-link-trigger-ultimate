@@ -247,7 +247,7 @@
                                 "Starts when all conditions are true, ends when any is false."))
                   (header "WHEN" "all of these are true")
                   (grid-row "Player" [(combo [[:any "Any player"] [:master "Master"] [1 "Player 1"] [2 "Player 2"]
-                                              [3 "Player 3"] [4 "Player 4"]]
+                                              [3 "Player 3"] [4 "Player 4"] [5 "Player 5"] [6 "Player 6"]]
                                              (:player d) #((set-in! [:player]) (constantly %)))])
                   (mapcat (fn [i c] (grid-row (nth tick-ls i)
                                               (condition-row c (set-in! [:conditions i]) (shape-in! [:conditions i])

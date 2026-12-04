@@ -230,8 +230,8 @@
   [rule snaps]
   (let [p (:player rule)]
     (case p
-      :any    (keep snaps [1 2 3 4])
-      :master (filter :master? (keep snaps [1 2 3 4]))
+      :any    (keep snaps [1 2 3 4 5 6])
+      :master (filter :master? (keep snaps [1 2 3 4 5 6]))
       (keep snaps [p]))))
 
 (defn step-while
