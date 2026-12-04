@@ -4,9 +4,7 @@
   software expects:
 
   * Resolume: `/composition/tempocontroller/tempo` as a 0 to 1 float
-    over Resolume's 20 to 500 BPM range, plus an optional
-    `/composition/tempocontroller/resync` on each downbeat so the bar
-    lines up.
+    over Resolume's 20 to 500 BPM range. BPM only, no resync.
   * grandMA3: a command line such as `Master 3.1 At BPM 128.0` sent to
     the desk's OSC command address (default `/gma3/cmd`).
   * Avolites Titan: an HTTP request to the console's Web API (port
@@ -130,10 +128,10 @@
 (defn beat-messages
   "The OSC messages to send on a beat, given its position in the bar (1
   to 4)."
-  [{:keys [kind address resync? beat? downbeat?]} beat-in-bar]
+  [{:keys [kind address beat? downbeat?]} beat-in-bar]
   (case kind
-    :resolume (when (and resync? (= 1 beat-in-bar))
-                [["/composition/tempocontroller/resync" (int 1)]])
+    ;; Resolume gets BPM only: the bar-1 resync jolted its clips.
+    :resolume nil
     :osc      (cond-> []
                 beat?                             (conj [(str (prefix address) "/beat") (int beat-in-bar)])
                 (and downbeat? (= 1 beat-in-bar)) (conj [(str (prefix address) "/downbeat") (int 1)]))

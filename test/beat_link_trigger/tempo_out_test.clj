@@ -29,7 +29,7 @@
 
 (deftest beat-messages-per-kind
   (let [res (tempo-out/new-target :resolume "R")]
-    (is (= [["/composition/tempocontroller/resync" (int 1)]] (tempo-out/beat-messages res 1)))
+    (is (empty? (tempo-out/beat-messages res 1)))
     (is (empty? (tempo-out/beat-messages res 2)))
     (is (empty? (tempo-out/beat-messages (assoc res :resync? false) 1))))
   (let [td (assoc (tempo-out/new-target :osc "TD") :downbeat? true)]

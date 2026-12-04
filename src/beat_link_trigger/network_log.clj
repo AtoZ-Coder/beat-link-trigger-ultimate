@@ -15,6 +15,7 @@
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.util :as util]
             [clojure.string :as str]
+            [beat-link-trigger.tabs :as tabs]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -422,13 +423,17 @@
     (reset! window root)
     root))
 
+(defn create-tab!
+  "Builds the Network part of the Log tab, once. Call on the Swing thread."
+  [trigger-frame]
+  (or @window (tabs/adopt! "Log" (create-window trigger-frame))))
+
 (defn show-window
-  "Opens the Network Activity window, or brings it to the front."
+  "Shows the Log tab, creating it the first time."
   [trigger-frame]
   (seesaw/invoke-later
    (try
-     (let [^JFrame root (or @window (create-window trigger-frame))]
-       (seesaw/show! root)
-       (.toFront root))
+     (create-tab! trigger-frame)
+     (tabs/select! "Log")
      (catch Throwable t
        (timbre/error t "Problem opening Network Activity window")))))

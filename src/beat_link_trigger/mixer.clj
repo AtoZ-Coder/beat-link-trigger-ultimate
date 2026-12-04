@@ -243,15 +243,20 @@
   "Says whether MIDI mixer data is coming in. Returns
   `{:available? bool :source :usb|:osc|nil :text string}`."
   []
-  (let [{:keys [usb bridge osc-error]} @state
-        bridge-fresh? (and bridge (< (- (now) (:at bridge)) heartbeat-timeout-ms))]
+  (let [{:keys [usb bridge osc-error last-message-ms]} @state
+        bridge-fresh? (and bridge (< (- (now) (:at bridge)) heartbeat-timeout-ms))
+        ;; The mixer only sends a control when it moves, so say whether any arrived yet.
+        heard         (if last-message-ms
+                        (str "   \u00b7   last move " (quot (- (now) last-message-ms) 1000) "s ago")
+                        "   \u00b7   no knob or fader moves received yet")]
     (cond
       usb
-      {:available? true :source :usb :text (str "MIDI info from USB: " usb)}
+      {:available? true :source :usb :text (str "MIDI info from USB: " usb heard)}
 
       (and bridge-fresh? (= "ok" (:state bridge)))
       {:available? true :source :osc :text (str "MIDI info from router " (:host bridge)
-                                                (when (seq (:device bridge)) (str ": " (:device bridge))))}
+                                                (when (seq (:device bridge)) (str ": " (:device bridge)))
+                                                heard)}
 
       bridge-fresh?
       {:available? false :source nil :text (str "MIDI info not available. Router " (:host bridge)

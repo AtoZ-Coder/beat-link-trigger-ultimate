@@ -9,6 +9,7 @@
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [clojure.string :as str]
+            [beat-link-trigger.tabs :as tabs]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -48,7 +49,7 @@
 
 (def ^:private hints
   {:resolume (str "In Resolume: Preferences > OSC, turn on OSC Input (port 7000 by default). "
-                  "Resync on bar 1 lines Resolume's beat up with the DJ's downbeat.")
+                  "Sends BPM only.")
    :ma3      (str "In grandMA3: Menu > In & Out > OSC, add a line with Receive and Receive Command on. "
                   "Use its port (8000 by default) and prefix (address /gma3/cmd for prefix gma3, /cmd for none). "
                   "Speed masters run 0 to 225 BPM. The BPM is sent on change and every 5 seconds.")
@@ -165,7 +166,7 @@
                                                              "Address prefix:"))
                               (doseq [w [addr-label addr-f]] (seesaw/config! w :visible? (not= kind :resolume)))
                               (doseq [w [master-l master-f]] (seesaw/config! w :visible? (= kind :ma3)))
-                              (seesaw/config! resync-f :visible? (= kind :resolume))
+                              (seesaw/config! resync-f :visible? false)
                               (doseq [w [beat-f down-f play-f]] (seesaw/config! w :visible? (= kind :osc)))
                               (seesaw/text! hint (hints kind)))))
                         (finally (reset! loading? false))))
@@ -263,13 +264,17 @@
     (ui-scale/fit-window! root :tempo-out {:min-w 560 :min-h 380 :default-w 880 :default-h 520})
     root))
 
+(defn create-tab!
+  "Builds the Tempo Out tab, once. Call on the Swing thread."
+  []
+  (or @window (reset! window (tabs/adopt! "Tempo Out" (create-window)))))
+
 (defn show-window
-  "Opens the Tempo Out window, creating it the first time."
+  "Shows the Tempo Out tab, creating it the first time."
   []
   (seesaw/invoke-later
    (try
-     (let [^JFrame frame (or @window (reset! window (create-window)))]
-       (seesaw/show! frame)
-       (.toFront frame))
+     (create-tab!)
+     (tabs/select! "Tempo Out")
      (catch Throwable t
        (timbre/error t "Problem opening Tempo Out window")))))

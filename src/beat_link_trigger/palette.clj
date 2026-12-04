@@ -10,6 +10,9 @@
 
 (def black "Pure black, the OLED background." (Color. 0 0 0))
 (def surface "Slightly raised surfaces: fields, menus, alternate rows." (Color. 0x0B 0x0F 0x1C))
+(def card "Player row cards on the Waveforms tab." (Color. 0x14 0x17 0x1C))
+(def card-edge "Edge of a player row card." (Color. 0x23 0x28 0x30))
+(def chrome "Window background around the cards." (Color. 0x0D 0x0F 0x12))
 (def outline "Borders, separators and idle outlines." (Color. 0x1F 0x28 0x47))
 (def text "Primary text on black." (Color. 0xE6 0xEA 0xF2))
 (def muted "Secondary text and labels." (Color. 0x7C 0x86 0xA3))

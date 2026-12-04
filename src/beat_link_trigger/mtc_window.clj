@@ -8,6 +8,7 @@
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.util :as util]
+            [beat-link-trigger.tabs :as tabs]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -126,13 +127,17 @@
     (ui-scale/fit-window! root :mtc-window {:min-w 360 :min-h 260})
     root))
 
+(defn create-tab!
+  "Builds the Timecode tab, once. Call on the Swing thread."
+  []
+  (or @window (reset! window (tabs/adopt! "Timecode" (create-window)))))
+
 (defn show-window
-  "Opens the MIDI Timecode Output window, creating it the first time."
+  "Shows the Timecode tab, creating it the first time."
   []
   (seesaw/invoke-later
    (try
-     (let [^JFrame frame (or @window (reset! window (create-window)))]
-       (seesaw/show! frame)
-       (.toFront frame))
+     (create-tab!)
+     (tabs/select! "Timecode")
      (catch Throwable t
        (timbre/error t "Problem opening MIDI Timecode window")))))

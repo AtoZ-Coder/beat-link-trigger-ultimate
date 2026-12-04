@@ -214,7 +214,7 @@
 
 (defn- tick! []
   (let [now   (System/currentTimeMillis)
-        snaps (into {} (keep (fn [n] (when-let [s (snapshot @status-fn n)] [n s]))) [1 2 3 4])
+        snaps (into {} (keep (fn [n] (when-let [s (snapshot @status-fn n)] [n s]))) [1 2 3 4 5 6])
         prev  @prev-snaps]
     (reset! snapshots snaps)
     (doseq [rule (runnable)]
