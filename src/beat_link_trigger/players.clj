@@ -586,7 +586,10 @@
                                                     "" ""]
                                       :items [[big-tempo "wrap"]
                                               [beat "wrap"]
-                                              [mood-label "split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]])
+                                              [mood-label "split 2, hidemode 3"] [bank-label "wrap, hidemode 3"]
+                                              ;; Hidden, but they must stay in the row: other code finds them by id.
+                                              [usb-label "split 4, hidemode 3"] [usb-name "hidemode 3"]
+                                              [sd-label "hidemode 3"] [sd-name "hidemode 3"]])
                      (.setBorder (javax.swing.BorderFactory/createMatteBorder 0 1 0 0 line)))
         ;; The scrolling waveform fills the rest, play position fixed under the center needle.
         wave-panel (mig/mig-panel
