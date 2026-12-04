@@ -280,11 +280,13 @@
   (let [{:keys [type n] :as event} (:event rule)
         cands (set (map :n (candidates rule snaps)))]
     (reduce
-     (fn [[st fired] [p s]]
-       (let [p         (when (= (:track p) (:track s)) p)
+     (fn [[st fired] [p0 s]]
+       (let [p         (when (= (:track p0) (:track s)) p0)
              c         (cue-ms event s)
              t         (:time s)
-             armed?    (if p (get-in st [:armed (:n s)] true) true)
+             ;; Re-arm only on a new track, not when a player or its
+             ;; position drops out for a moment, or it fires again.
+             armed?    (if (and p0 (not p)) true (get-in st [:armed (:n s)] true))
              hit       (case type
                          (:hot-cue :memory-cue :time)
                          (and c t armed?
@@ -298,7 +300,7 @@
                          :track-stop  (and p (:playing? p) (not (:playing? s)))
                          false)
              armed?    (cond hit false
-                             (or (nil? c) (nil? t) (> (abs-diff t c) rearm-ms)) true
+                             (and c t (> (abs-diff t c) rearm-ms)) true
                              :else armed?)
              fire?     (and hit (cands (:n s)) (all-true? rule s))]
          [(assoc-in st [:armed (:n s)] armed?) (if fire? (conj fired s) fired)]))
