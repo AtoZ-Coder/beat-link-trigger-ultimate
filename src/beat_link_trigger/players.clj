@@ -804,13 +804,16 @@
   XDJ-XZ or -AZ, which have two USB slots instead."
   [cell ^DeviceAnnouncement device]
   (seesaw/invoke-soon
-    (if (or (= "XDJ-XZ" (.getDeviceName device)) (.isXdjAz device))
-      (do
-        (seesaw/value! (seesaw/select cell [:#sd-label]) (if (.isXdjAz device) "USB 2:" "USB 1:"))
-        (seesaw/value! (seesaw/select cell [:#usb-label]) (if (.isXdjAz device) "USB 1:" "USB 2:")))
-      (do
-        (seesaw/value! (seesaw/select cell [:#sd-label]) "SD:")
-        (seesaw/value! (seesaw/select cell [:#usb-label]) "USB:")))))
+    ;; Missing labels must never stop the player grid from being laid out.
+    (when-let [sd (seesaw/select cell [:#sd-label])]
+      (when-let [usb (seesaw/select cell [:#usb-label])]
+        (if (or (= "XDJ-XZ" (.getDeviceName device)) (.isXdjAz device))
+          (do
+            (seesaw/value! sd (if (.isXdjAz device) "USB 2:" "USB 1:"))
+            (seesaw/value! usb (if (.isXdjAz device) "USB 1:" "USB 2:")))
+          (do
+            (seesaw/value! sd "SD:")
+            (seesaw/value! usb "USB:")))))))
 
 (defn- default-column-calculator
   "The function to use to calculate the number of columns the player
@@ -1066,7 +1069,8 @@
                                                          (max 1.0 (/ (.getWidth (.getPreferredSize info)) scale))
                                                          1.0))))))
           show-grid!    (fn [visible columns]
-                          (swap! state assoc :columns columns)
+                          (swap! state assoc :columns columns
+                                 :shown (set (keep #(some->> (seesaw/id-of %) name (re-find #"\d+") parse-long) visible)))
                           (.removeAll root)
                           (.add root ^java.awt.Component (seesaw/border-panel
                                       :background palette/chrome
@@ -1124,9 +1128,23 @@
                           (.setRepeats false))
           ;; Shows the A9 panel while the A9 Mixer button is on, and redraws it while shown.
           ;; Laying out again gives the waveforms back the space.
+          ticks         (atom 0)
           a9-timer      (javax.swing.Timer. 80 (reify java.awt.event.ActionListener
                                                  (actionPerformed [_this _]
                                                    (try
+                                                     ;; Safety net, about once a second: if the players on the network
+                                                     ;; differ from the rows shown (a missed event, or cells built before
+                                                     ;; we were fully online), build and lay out again.
+                                                     (when (zero? (mod (swap! ticks inc) 12))
+                                                       (let [now (if (.isRunning virtual-cdj)
+                                                                   (set (keep #(let [n (.getDeviceNumber ^DeviceAnnouncement %)]
+                                                                                 (when (<= 1 n 6) n))
+                                                                              (.getCurrentDevices device-finder)))
+                                                                   #{})]
+                                                         (when (not= now (:shown @state))
+                                                           (if (and (seq now) (empty? (:cells @state)))
+                                                             (rebuild!)
+                                                             (refresh!)))))
                                                      (let [want? @a9-on]
                                                        (if (not= want? (a9-shown?))
                                                          (do (.setVisible a9-panel want?)
