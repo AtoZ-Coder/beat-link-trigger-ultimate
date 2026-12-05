@@ -6,6 +6,7 @@
             [clojure.set :as set]
             [clojure.string :as str]
             [beat-link-trigger.tabs :as tabs]
+            [beat-link-trigger.test-mode :as test-mode]
             [seesaw.core :as seesaw]
             [seesaw.mig :as mig]
             [taoensso.timbre :as timbre])
@@ -72,7 +73,9 @@
                                                                  (let [style (get wave-styles (seesaw/value e))]
                                                                    (prefs/update-preferences assoc :waveform-style (seesaw/value e))
                                                                    (.setPreferredStyle waveform-finder style))))])
-                                   "wrap"]])]
+                                   "wrap unrelated"]
+                                  [(seesaw/separator) "span, growx, wrap unrelated"]
+                                  [(test-mode/section) "span, wrap"]])]
       (reset! settings-window root)
       (seesaw/listen root :window-closed (fn [_] (reset! settings-window nil)))
       (seesaw/config! root :content settings-panel)

@@ -1,6 +1,7 @@
 (ns beat-link-trigger.simulator
   "Provides shallow playback simulation when BLT is offline."
-  (:require [beat-link-trigger.ui-scale :as ui-scale]
+  (:require [beat-link-trigger.sim-feed :as sim-feed]
+            [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [clojure.set :as set]
             [seesaw.core :as seesaw]
@@ -74,7 +75,7 @@
                                   :d-r           player
                                   :s-r           2
                                   :t-r           1
-                                  :rekordbox     42
+                                  :rekordbox     (or (get-in track [:metadata :id]) 42)
                                   :f             (unchecked-byte (apply + (filter identity [0x84
                                                                                             (when playing 0x40)
                                                                                             (when master 0x20)
@@ -117,6 +118,17 @@
           (seesaw/invoke-later
             (seesaw/text! (seesaw/select frame [:#bpm]) display-tempo)))))))
 
+(defonce ^:private stopping-for-online (atom false))
+
+(defn- publish-players!
+  "Tells `sim-feed` what each simulated player is doing now."
+  []
+  (reset! sim-feed/players
+          (into {} (for [{:keys [player partial closing] :as sim} (vals @simulators)
+                         :when (and player (not partial) (not closing))]
+                     [(long player) (assoc (select-keys sim [:playing :on-air :master :pitch :time :track])
+                                           :status (:latest-status sim))]))))
+
 (defn- simulator-tick
   "Send shallow simulation events when appropriate. Called frequently by
   `simulator-loop`, below. A separate function so it can be redefined
@@ -158,7 +170,8 @@
                   (try
                     (.newBeat listener beat)
                     (catch Throwable t
-                      (timbre/error t "Problem delivering simulated beat to Triggers."))))))))
+                      (timbre/error t "Problem delivering simulated beat to Triggers."))))
+                  (sim-feed/publish! :beat beat)))))
           (when (or (>= elapsed 50) (:closing simulator))
             ;; It's time to send another simulated status packet for this player.
             (binding [util/*simulating* (assoc track :time time)]
@@ -173,14 +186,24 @@
                   (try
                     (.received listener status)
                     (catch Throwable t
-                      (timbre/error t "Problem delivering simulated status to Triggers."))))))
+                      (timbre/error t "Problem delivering simulated status to Triggers."))))
+                (sim-feed/publish! :status status)))
             (swap! simulators assoc-in [uuid :last-status] now))))
       (when (:closing simulator)
         (seesaw/invoke-now
          (swap! simulators dissoc uuid)
          (recompute-player-models)
          ((requiring-resolve 'beat-link-trigger.triggers/rebuild-all-device-status))
-         ((requiring-resolve 'beat-link-trigger.simulator/remove-deck!) (:frame simulator)))))))
+         ((requiring-resolve 'beat-link-trigger.simulator/remove-deck!) (:frame simulator))))))
+  (publish-players!)
+  (when (and (simulating?) (util/online?) (not @stopping-for-online))
+    ;; Real players showed up and we went online: Test Mode must never mix with a live show.
+    (reset! stopping-for-online true)
+    (timbre/warn "Went online with real players, ending Test Mode.")
+    (sim-feed/publish! :note "Real players found, Test Mode ended")
+    (seesaw/invoke-later
+     (try ((requiring-resolve 'beat-link-trigger.simulator/close-all-simulators))
+          (finally (reset! stopping-for-online false))))))
 
 (defn- simulator-loop
   "The main loop of the daemon thread that sends shallow playback
@@ -221,14 +244,45 @@
           (SampleChoice. n (:signature data)))
         @@(requiring-resolve 'beat-link-trigger.sim-data/sample-track-data)))
 
+(defn- jump!
+  "Moves simulator `uuid` to `target-time` ms into its track."
+  [uuid target-time]
+  (when-let [simulator (get @simulators uuid)]
+    (let [limit       (* 1000 (long (or (get-in simulator [:track :metadata :duration]) 0)))
+          target-time (long (max 0 (min target-time (max 0 (- limit 1000)))))]
+      (Metronome/.jumpToBeat (:metronome simulator) target-time)
+      (swap! simulators update uuid assoc :time target-time :sent-beat nil))))
+
+(defn- jump-bars!
+  "Moves simulator `uuid` by `bars` bars (negative goes back), landing
+  on a beat of the grid."
+  [uuid bars]
+  (when-let [{:keys [time track]} (get @simulators uuid)]
+    (let [^BeatGrid grid (:grid track)
+          beat           (max 1 (.findBeatAtTime grid time))
+          target         (max 1 (min (.-beatCount grid) (+ beat (* 4 bars))))]
+      (jump! uuid (.getTimeWithinTrack grid (int target))))))
+
+(defn- hot-cue-buttons
+  "One button per hot cue of the track (A, B, C...), each jumping to its cue."
+  [uuid ^CueList cue-list]
+  (if-let [entries (seq (sort-by #(.hotCueNumber ^CueList$Entry %)
+                                 (filter #(pos? (.hotCueNumber ^CueList$Entry %))
+                                         (some-> cue-list .entries))))]
+    (for [^CueList$Entry e entries]
+      (let [letter (str (char (+ 64 (.hotCueNumber e))))
+            secs   (quot (.cueTime e) 1000)]
+        (seesaw/button :text letter :tip (format "Jump to hot cue %s (%d:%02d)" letter (quot secs 60) (mod secs 60))
+                       :listen [:action-performed (fn [_] (jump! uuid (.cueTime e)))])))
+    [(seesaw/label :text "This track has no hot cues.")]))
+
 (defn- handle-preview-press
   "Processes a mouse press over the waveform preview in a simulator
   window. Updates our current position to that point in the track."
   [uuid ^WaveformPreviewComponent component ^MouseEvent e]
   (let [point       (.getPoint e)
-        target-time (.getTimeForX component (.-x point))        ]
-    (Metronome/.jumpToBeat (get-in @simulators [uuid :metronome]) target-time)
-    (swap! simulators assoc-in [uuid :time] target-time)))
+        target-time (.getTimeForX component (.-x point))]
+    (jump! uuid target-time)))
 
 (defn- set-simulation-data
   "Given the track menu choice, finds and records the appropriate data
@@ -254,6 +308,12 @@
       (when-let [^CueList cue-list (:cue-list data)]
         (when-let [^CueList$Entry first-cue (first (.-entries cue-list))]
           (swap! simulators assoc-in [uuid :time] (.-cueTime first-cue))))
+      (let [cues (seesaw/select (get-in @simulators [uuid :frame]) [:#cues])]
+        (seesaw/config! cues :items (hot-cue-buttons uuid (:cue-list data)))
+        (.revalidate ^JComponent cues))
+      (sim-feed/publish! :track {:player (get-in @simulators [uuid :player])
+                                 :title  (get-in data [:metadata :title])
+                                 :artist (get-in data [:metadata :artist])})
       (swap! simulators update uuid (fn [simulator] (-> simulator
                                                         (assoc :preview component)
                                                         (dissoc :partial)))))
@@ -355,6 +415,13 @@
                                             (set-simulation-data uuid chosen)))])
               "spanx, wrap"]
 
+             ["Hot cues:"]
+             [(seesaw/flow-panel :id :cues :align :left :hgap 4 :vgap 0) "spanx, split 4"]
+             [(seesaw/button :text "◀ 4 bars" :tip "Jump back 4 bars."
+                             :listen [:action-performed (fn [_] (jump-bars! uuid -4))]) "gapleft push"]
+             [(seesaw/button :text "4 bars ▶" :tip "Jump ahead 4 bars."
+                             :listen [:action-performed (fn [_] (jump-bars! uuid 4))]) "wrap"]
+
              [time-canvas "spanx, split 3"]
              [" " "growx"]
              [remain-canvas "wrap"]
@@ -422,12 +489,19 @@
   ^JFrame []
   (if-let [{:keys [frame]} @host-window]
     frame
-    (let [^JFrame frame (seesaw/frame :title "Playback Simulator" :on-close :nothing)
+    (let [^JFrame frame (seesaw/frame :title "TEST MODE — Simulated Players (not live)" :on-close :nothing)
           decks         (seesaw/grid-panel :columns 1 :vgap 4)
+          banner        (doto (seesaw/label :halign :center
+                                            :text (str "<html><b>TEST MODE</b> · these players are simulated. "
+                                                       "Triggers, rules and Tempo Out send for real.</html>")
+                                            :foreground java.awt.Color/BLACK
+                                            :background (java.awt.Color. 0xffb000)
+                                            :border (javax.swing.BorderFactory/createEmptyBorder 6 10 6 10))
+                          (.setOpaque true))
           timer         (doto (javax.swing.Timer. 120 (reify java.awt.event.ActionListener
                                                         (actionPerformed [_this _] (scale-decks!))))
                           (.setRepeats false))]
-      (seesaw/config! frame :content decks)
+      (seesaw/config! frame :content (seesaw/border-panel :north banner :center decks))
       (.setMinimumSize frame (Dimension. 480 200))
       (seesaw/listen frame :window-closing (fn [_]
                                              (doseq [simulator (vals @simulators)]
@@ -436,6 +510,7 @@
       (.addWindowStateListener frame (reify java.awt.event.WindowStateListener
                                        (windowStateChanged [_this _] (.restart timer))))
       (reset! host-window {:frame frame :decks decks})
+      (sim-feed/publish! :note "Test Mode started")
       (fit-host!)
       ;; Open on the display it was last on, maximized if it was, and keep track of later moves.
       (ui-scale/restore-window frame :playback-simulator
@@ -461,6 +536,7 @@
     (if (empty? @simulators)
       (do
         (reset! host-window nil)
+        (sim-feed/publish! :note "Test Mode ended")
         (.dispose frame))
       (fit-host!))))
 
@@ -468,7 +544,8 @@
   "Creates a new shallow playback simulator. Takes a reference to the
   menu item which invokes this, so it can be disabled when all
   possible device numbers already have simulators created for them."
-  [simulate-item]
+  ([simulate-item] (create-simulator simulate-item {}))
+  ([simulate-item {:keys [track-index on-air?] :or {on-air? true}}]
   (let [uuid          (java.util.UUID/randomUUID)
         root          (atom nil)  ; Will hold the deck panel once it has been built.
         player        (choose-simulator-player)
@@ -476,7 +553,7 @@
                         (when (get-in @simulators [uuid :playing])
                           (seesaw/invoke-now (JButton/.doClick (seesaw/select @root [:#play]))))
                         (swap! simulators assoc-in [uuid :closing] true)
-                        (seesaw/config! simulate-item :enabled? true)
+                        (when simulate-item (seesaw/config! simulate-item :enabled? true))
                         false)
         metronome     (Metronome.)
         time-canvas   (seesaw/canvas :id :time :size [140 :by 40] :opaque? false
@@ -489,7 +566,7 @@
                               :player        player
                               :sync          false
                               :master        false
-                              :on-air        true
+                              :on-air        (boolean on-air?)
                               :playing       false
                               :pitch         1.0
                               :scale         1.0
@@ -503,7 +580,12 @@
       (reset! root deck)
       (swap! simulators update uuid assoc :frame deck :natural [(.getWidth size) (.getHeight size)]))
     (recompute-player-models)
-    (set-simulation-data uuid (seesaw/selection (seesaw/select @root [:#track])))
+    (seesaw/selection! (seesaw/select @root [:#on-air]) (boolean on-air?))
+    (let [combo (seesaw/select @root [:#track])
+          model (track-menu-model)]
+      (when (and track-index (seq model))
+        (seesaw/selection! combo (nth model (mod track-index (count model)))))
+      (set-simulation-data uuid (seesaw/selection combo)))
     (add-deck! @root)
     ((requiring-resolve 'beat-link-trigger.triggers/rebuild-all-device-status))
     (when (= (count created) 1)
@@ -514,9 +596,24 @@
                                       (.setDaemon thread true)
                                       (.start thread)
                                       thread)))))
-    (when (>= (count created) 6)
+    (when (and simulate-item (>= (count created) 6))
       ;; We have simulators for all six legal player numbers, so disable the menu that crates new ones.
-      (seesaw/config! simulate-item :enabled? false))))
+      (seesaw/config! simulate-item :enabled? false))
+    uuid)))
+
+(defn start-test-session!
+  "Test Mode: opens `n` simulated players (2 to 4), alternating the
+  built-in test tracks. With `play?`, Player 1 starts playing as tempo
+  master and on air, and the others wait paused and off air, like the
+  start of a set. Call on the Swing thread, while offline."
+  [n play?]
+  (let [n (max 2 (min 4 (long n)))]
+    (dotimes [i n]
+      (when (choose-simulator-player)
+        (let [uuid (create-simulator nil {:track-index i :on-air? (or (not play?) (zero? i))})]
+          (when (and play? (zero? i))
+            (when-let [deck (get-in @simulators [uuid :frame])]
+              (JButton/.doClick (seesaw/select deck [:#play])))))))))
 
 
 (defn build-simulator-action

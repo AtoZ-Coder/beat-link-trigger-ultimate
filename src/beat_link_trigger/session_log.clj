@@ -10,7 +10,8 @@
   logging can never slow down or stop player handling. If the queue
   fills up, lines are dropped and counted. A file stops growing at
   200 MB. The setting is saved, so a restart keeps recording."
-  (:require [beat-link-trigger.prefs :as prefs]
+  (:require [beat-link-trigger.sim-feed :as sim-feed]
+            [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.util :as util]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -154,6 +155,14 @@
                                       (deviceLost [_ a]
                                         (swap! last-summary dissoc (.getDeviceNumber a))
                                         (event! "NET" "Lost" (describe-announcement a)))))
+    (sim-feed/add-listener! ::session-log
+                            (fn [kind value]
+                              (case kind
+                                :status (on-status value)
+                                :track  (event! "TEST" (str (:player value) ":")
+                                                (str "loaded \"" (:title value) "\" by " (:artist value)))
+                                :note   (event! "TEST" "" value)
+                                nil)))
     (.addTrackMetadataListener (MetadataFinder/getInstance)
                                (reify TrackMetadataListener
                                  (metadataChanged [_ u]

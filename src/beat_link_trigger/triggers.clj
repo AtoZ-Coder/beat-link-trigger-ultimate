@@ -1851,7 +1851,7 @@
           (when (nil? was-online?)
             (when (util/online?) (go-offline true)))
           (Thread/sleep offline-cooldown-ms)  ; Give things a chance to stabilize.
-          (seesaw/invoke-now (sim/close-all-simulators))
+          ;; Test Mode keeps running while we look for players; the simulator ends it once real ones are online.
           (let [online? (connection/reconnect-loop
                          {:devices-present? (devices-present-fn)
                           :try-online!      go-online-quietly

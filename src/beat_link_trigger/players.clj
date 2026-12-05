@@ -7,6 +7,7 @@
             [beat-link-trigger.mixer :as mixer]
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
+            [beat-link-trigger.sim-feed :as sim-feed]
             [beat-link-trigger.simulator :as simulator]
             [beat-link-trigger.tabs :as tabs]
             [beat-link-trigger.ui-scale :as ui-scale]
@@ -154,9 +155,11 @@
   "Returns `true` if the specified player can be determined to be
   playing right now."
   [n]
-  (and (.isRunning virtual-cdj)
-       (when-let [^CdjStatus status (.getLatestStatusFor virtual-cdj (int n))]
-         (.isPlaying status))))
+  (if-let [sim (sim-feed/player n)]
+    (boolean (:playing sim))
+    (and (.isRunning virtual-cdj)
+         (when-let [^CdjStatus status (.getLatestStatusFor virtual-cdj (int n))]
+           (.isPlaying status)))))
 
 (defn- scaled
   "Scales a size in pixels by the factor `s`, rounding to an integer."
@@ -218,9 +221,11 @@
   "Returns `true` if the specified player can be determined to be
   on the air right now."
   [n]
-  (and (.isRunning virtual-cdj)
-       (when-let [^CdjStatus status (.getLatestStatusFor virtual-cdj (int n))]
-         (.isOnAir status))))
+  (if-let [sim (sim-feed/player n)]
+    (boolean (:on-air sim))
+    (and (.isRunning virtual-cdj)
+         (when-let [^CdjStatus status (.getLatestStatusFor virtual-cdj (int n))]
+           (.isOnAir status)))))
 
 (def near-black
   "The idle outline color, from the Ultimate palette."
@@ -249,6 +254,9 @@
   "Determine, if possible, the current beat within a musical bar which
   the specified player is playing or paused on."
   [n]
+  (if-let [sim (sim-feed/player n)]
+    (when-let [^CdjStatus status (:status sim)]
+      (let [bb (.getBeatWithinBar status)] (when (<= 1 bb 4) bb)))
   (let [result (and (.isRunning time-finder)
                     (when-let [^TrackPositionUpdate update (.getLatestPositionFor time-finder (int n))]
                       (.getBeatWithinBar update)))
@@ -256,7 +264,7 @@
                  (.getBeatWithinBar status))  ; CDJ-3000 sends precise position even with no beat grid.
         result (if (and result (pos? result)) result coarse)]
     (when (and result (<= 1 result 4))
-      result)))
+      result))))
 
 (defn- paint-beat
   "Draws a graphical representation of the current beat
@@ -352,13 +360,16 @@
   tempo master and whether it is synced, and if that sync has degraded
   to BPM-only."
   [^Long n]
+  (if-let [sim (sim-feed/player n)]
+    (when-let [^CdjStatus status (:status sim)]
+      [(* 100.0 (- (double (or (:pitch sim) 1.0)) 1.0)) (.getEffectiveTempo status) (boolean (:master sim)) false false])
   (when-let [^DeviceUpdate u (when (.isRunning time-finder) (.getLatestUpdateFor time-finder n))]
     (let [^CdjStatus cdj-status (.getLatestStatusFor virtual-cdj n)]
       [(org.deepsymmetry.beatlink.Util/pitchToPercentage (.getPitch u))
        (when (not= 65535 (.getBpm u)) (.getEffectiveTempo u))  ; Detect when tempo is not valid
        (.isTempoMaster u)
        (true? (when cdj-status (.isSynced cdj-status)))
-       (true? (when cdj-status (.isBpmOnlySynced cdj-status)))])))
+       (true? (when cdj-status (.isBpmOnlySynced cdj-status)))]))))
 
 (defn- format-pitch
   "Formats a number for display as a pitch value, with one or two
@@ -793,6 +804,93 @@
   [shutdown-chan scale detail-zooms]
   (mapv (partial create-player-cell shutdown-chan scale detail-zooms) (range 1 7)))
 
+(defn- create-sim-cell
+  "Creates a Waveforms row for Test Mode player `n`, fed by the Playback
+  Simulator instead of the network. Its waveform components are given
+  the track data directly, so building it never starts the finders."
+  [shutdown-chan scale detail-zooms n]
+  (let [s            (double scale)
+        sim          (sim-feed/player n)
+        track        (:track sim)
+        duration     (int (or (get-in track [:metadata :duration]) 0))
+        preview      (SharpWaveformPreviewComponent. (:preview track) duration (:cue-list track))
+        detail       (when @should-show-details
+                       (SharpWaveformDetailComponent. ^WaveformDetail (:detail track)
+                                                      ^org.deepsymmetry.beatlink.data.CueList (:cue-list track)
+                                                      ^org.deepsymmetry.beatlink.data.BeatGrid (:grid track)))
+        art          (scaled-canvas (* s 0.7) 80 80 (partial paint-art n))
+        on-air       (scaled-canvas s 55 20 (partial paint-on-air n))
+        beat         (scaled-canvas s 55 5 (partial paint-beat n))
+        player       (scaled-canvas (* s 0.7) 56 56 (partial paint-player-number n))
+        time         (scaled-canvas (* s 0.7) 140 40 (partial paint-time n false false))
+        remain       (scaled-canvas (* s 0.7) 140 40 (partial paint-time n true false))
+        tempo        (scaled-canvas s 200 80 (partial paint-big-tempo n))
+        small-font   (let [^Font base (UIManager/getFont "Label.font")]
+                       (.deriveFont base (float (* s 10.5))))
+        title-label  (seesaw/label :font (Font. "sansserif" Font/BOLD (scaled s 16)) :foreground palette/text)
+        artist-label (seesaw/label :font (Font. "sansserif" Font/PLAIN (scaled s 13)) :foreground palette/light-blue)
+        hidden       (fn [] (seesaw/label :foreground palette/muted :font small-font :visible? false))
+        set-labels!  (fn [track]
+                       (seesaw/invoke-soon
+                        (seesaw/config! title-label :text (str "TEST \u00b7 " (or (get-in track [:metadata :title])
+                                                                               "[no title]")))
+                        (seesaw/config! artist-label :text (or (get-in track [:metadata :artist]) "[no artist]"))))
+        {:keys [row]} (layout-player-row s {:player player :title-label title-label
+                                            :artist-label artist-label :big-tempo tempo
+                                            :on-air on-air :beat beat :time time :remain remain
+                                            :mood-label (hidden) :bank-label (hidden)
+                                            :usb-label (hidden) :usb-name (hidden)
+                                            :sd-label (hidden) :sd-name (hidden)
+                                            :art art :detail detail :preview preview :n n})
+        last-track   (atom track)
+        last-state   (atom nil)]
+    (when-let [song-structure (:song-structure track)]
+      (.setSongStructure preview song-structure)
+      (when detail (.setSongStructure ^SharpWaveformDetailComponent detail song-structure)))
+    (when detail
+      (.setScale ^SharpWaveformDetailComponent detail (int (get @detail-zooms n 3)))
+      (seesaw/listen detail :mouse-wheel-moved
+                     (fn [^java.awt.event.MouseWheelEvent e]
+                       (let [zoom (max 1 (min 32 (+ (.getScale ^SharpWaveformDetailComponent detail)
+                                                    (Integer/signum (.getWheelRotation e)))))]
+                         (swap! detail-zooms assoc n zoom)
+                         (.setScale ^SharpWaveformDetailComponent detail (int zoom))))))
+    (set-labels! track)
+    (let [tick! (fn []  ; Follow the simulator: a new track on the deck, then the play position.
+                  (when-let [sim (sim-feed/player n)]
+                    (let [track (:track sim)]
+                      (when-not (identical? track @last-track)  ; The user picked another track on this deck.
+                        (reset! last-track track)
+                        (let [^org.deepsymmetry.beatlink.data.CueList cue-list (:cue-list track)]
+                          (.setWaveformPreview preview ^org.deepsymmetry.beatlink.data.WaveformPreview (:preview track)
+                                               (int (or (get-in track [:metadata :duration]) 0)) cue-list)
+                          (when detail
+                            (.setWaveform ^SharpWaveformDetailComponent detail ^WaveformDetail (:detail track)
+                                          cue-list ^org.deepsymmetry.beatlink.data.BeatGrid (:grid track))))
+                        (set-labels! track)))
+                    (let [now [(:time sim) (:playing sim) (:on-air sim) (:master sim) (:pitch sim) (current-beat n)]]
+                      (when (not= now @last-state)
+                        (reset! last-state now)
+                        (let [t (long (or (:time sim) 0)) playing (boolean (:playing sim))]
+                          (.setPlaybackState preview (int n) t playing)
+                          (when detail
+                            (.setPlaybackState ^SharpWaveformDetailComponent detail (int n) t playing)))
+                        (seesaw/repaint! [player time remain beat on-air tempo])))))]
+      (async/go  ; Until the window closes or the cells are rebuilt.
+        (while (nil? (async/poll! shutdown-chan))
+          (try
+            (async/alt!
+              shutdown-chan nil
+              (async/timeout 20) (tick!))
+            (catch Exception e
+              (timbre/error e "Problem updating Test Mode player row"))))))
+    row))
+
+(defn- create-sim-cells
+  "Creates Waveforms rows for the players Test Mode is simulating."
+  [shutdown-chan scale detail-zooms]
+  (mapv (partial create-sim-cell shutdown-chan scale detail-zooms) (sort (keys @sim-feed/players))))
+
 (defn no-player-text
   "Returns the text that explains why no players are shown, based on
   our connection state."
@@ -903,7 +1001,9 @@
   labels will already be in the right state."
   [players]
   (if-not (.isRunning virtual-cdj)
-    []  ; While offline, cells could not show anything, so we show the no-players indicator.
+    ;; While offline, cells could not show anything, so we show the no-players indicator,
+    ;; unless Test Mode is simulating players.
+    (filterv (fn [cell] (some->> (seesaw/id-of cell) name (re-find #"\d+") parse-long sim-feed/player)) players)
     (doall (keep-indexed (fn [index player]
                          (when-let [device (.getLatestAnnouncementFrom device-finder (inc index))]
                            (when-not (opus-quad?) (update-slot-labels player device))
@@ -1089,12 +1189,16 @@
           build-cells!  (fn [scale]
                           (let [old-chan (:chan @state)]
                             (when old-chan (>!! old-chan :done))
-                            (if-not (.isRunning virtual-cdj)
+                            (if (and (not (.isRunning virtual-cdj)) (not (sim-feed/active?)))
                               (swap! state assoc :scale scale :chan nil :cells [] :natural [1.0 1.0]
                                      :natural-info-w 1.0)
                               (let [chan            (async/promise-chan)
-                                    cells           (create-player-cells chan scale detail-zooms)
-                                    ^Dimension size (.getPreferredSize ^JComponent (first cells))]
+                                    cells           (if (.isRunning virtual-cdj)
+                                                      (create-player-cells chan scale detail-zooms)
+                                                      (create-sim-cells chan scale detail-zooms))
+                                    ^Dimension size (if (seq cells)
+                                                      (.getPreferredSize ^JComponent (first cells))
+                                                      (Dimension. 1 1))]
                                 (swap! state assoc :scale scale :chan chan :cells cells
                                        :natural [(max 1.0 (/ (.getWidth size) scale))
                                                  (max 1.0 (/ (.getHeight size) scale))]
@@ -1171,9 +1275,11 @@
                                                                    (set (keep #(let [n (.getDeviceNumber ^DeviceAnnouncement %)]
                                                                                  (when (<= 1 n 6) n))
                                                                               (.getCurrentDevices device-finder)))
-                                                                   #{})]
+                                                                   (set (keys @sim-feed/players)))]
                                                          (when (not= now (:shown @state))
-                                                           (if (and (seq now) (empty? (:cells @state)))
+                                                           ;; Test Mode players come and go while offline: fresh cells.
+                                                           (if (or (and (seq now) (empty? (:cells @state)))
+                                                                   (and (seq now) (not (.isRunning virtual-cdj))))
                                                              (rebuild!)
                                                              (refresh!)))))
                                                      (let [want? @a9-on]

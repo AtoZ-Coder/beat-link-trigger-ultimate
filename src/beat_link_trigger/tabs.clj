@@ -8,6 +8,7 @@
             [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.rules-engine :as rules-engine]
+            [beat-link-trigger.sim-feed :as sim-feed]
             [beat-link-trigger.tempo-out :as tempo-out]
             [beat-link-trigger.ui-scale :as ui-scale]
             [clojure.string :as str]
@@ -141,6 +142,23 @@
 
 (defn- html-color [^java.awt.Color c] (format "#%06x" (bit-and (.getRGB c) 0xffffff)))
 
+(def test-color
+  "The color that marks everything simulated by Test Mode."
+  (Color. 0xffb000))
+
+(defonce ^{:private true
+           :doc "The bar across the top of the main window while Test Mode runs."}
+  test-banner
+  (delay
+    (let [stop  (seesaw/button :text "Stop Test Mode"
+                               :listen [:action-performed
+                                        (fn [_] ((requiring-resolve 'beat-link-trigger.simulator/close-all-simulators)))])
+          label (seesaw/label :foreground Color/BLACK :font "SansSerif-BOLD-14"
+                              :text (str "TEST MODE \u00b7 simulated players, not a live show. "
+                                         "Triggers, rules and Tempo Out really send."))]
+      (doto ^JPanel (seesaw/border-panel :center label :east stop :background test-color :visible? false)
+        (.setBorder (BorderFactory/createEmptyBorder 4 12 4 8))))))
+
 (defn- players-html
   "Each player as a colored dot: green when present, amber when lost and
   reconnecting. Also the connection state when no player is around."
@@ -151,8 +169,10 @@
                              (.getCurrentDevices finder)))
                   #{})
         all     (swap! seen into present)
-        dot     (fn [c text] (str "<font color='" (html-color c) "'>\u25cf</font> " text "&nbsp;&nbsp;&nbsp;"))]
+        dot     (fn [c text] (str "<font color='" (html-color c) "'>\u25cf</font> " text "&nbsp;&nbsp;&nbsp;"))
+        sims    (sort (keys @sim-feed/players))]
     (str "<html>"
+         (str/join (for [n sims] (dot test-color (str "<font color='" (html-color test-color) "'>TEST P" n "</font>"))))
          (str/join (for [n all]
                      (if (present n)
                        (dot palette/green (str "P" n))
@@ -160,7 +180,7 @@
                                                " offline \u00b7 reconnecting</font>")))))
          (case @connection/state
            :online       (when (empty? all) (dot palette/amber "Online, no players seen"))
-           :reconnecting (when (empty? all) (dot palette/amber "Players offline \u00b7 reconnecting"))
+           :reconnecting (when (and (empty? all) (empty? sims)) (dot palette/amber "Players offline \u00b7 reconnecting"))
            (dot palette/red "Offline"))
          "</html>")))
 
@@ -200,9 +220,12 @@
   "Master tempo and the loaded rule set, when there are any."
   []
   (let [vcdj   (VirtualCdj/getInstance)
-        master (when (.isRunning vcdj) (.getTempoMaster vcdj))]
+        master (when (.isRunning vcdj) (.getTempoMaster vcdj))
+        sim    (first (filter (comp :master val) @sim-feed/players))]
     (str (when master
            (format "Master P%d · %.2f BPM     " (.getDeviceNumber master) (.getMasterTempo vcdj)))
+         (when-let [^org.deepsymmetry.beatlink.CdjStatus st (and (nil? master) sim (:status (val sim)))]
+           (format "TEST Master P%d · %.2f BPM     " (key sim) (.getEffectiveTempo st)))
          (when-let [set-name (:set-name @rules-engine/config)] (str "Rule set: " set-name)))))
 
 (defn- status-bar
@@ -236,10 +259,17 @@
                             (seesaw/config! osc :text (osc-text fmt))
                             (seesaw/config! right :text (right-text))
                             (seesaw/config! zoom :text (format "Zoom %d%%" (Math/round (* 100.0 (double (ui-scale/zoom-factor))))))
-                            (let [[t c] (case @connection/state
-                                          :online       ["Online" palette/green]
-                                          :reconnecting ["Reconnecting" palette/amber]
-                                          ["Offline" palette/red])]
+                            (let [testing? (sim-feed/active?)
+                                  ^JPanel banner @test-banner]
+                              (when (not= testing? (.isVisible banner))
+                                (.setVisible banner testing?)
+                                (some-> (.getParent banner) .revalidate)))
+                            (let [[t c] (if (sim-feed/active?)
+                                          ["TEST MODE" test-color]
+                                          (case @connection/state
+                                            :online       ["Online" palette/green]
+                                            :reconnecting ["Reconnecting" palette/amber]
+                                            ["Offline" palette/red]))]
                               (seesaw/config! online :text (str "<html><font color='" (html-color c)
                                                                 "'>●</font> " t "</html>")))
                             nil)
@@ -251,7 +281,7 @@
   bottom. Call on the Swing thread before adding tabs."
   [^JFrame frame]
   (.putClientProperty ^JTabbedPane @pane "JTabbedPane.trailingComponent" @tools)
-  (seesaw/config! frame :content (seesaw/border-panel :center @pane :south (status-bar)))
+  (seesaw/config! frame :content (seesaw/border-panel :north @test-banner :center @pane :south (status-bar)))
   (.addChangeListener ^JTabbedPane @pane (reify javax.swing.event.ChangeListener
                                           (stateChanged [_this _] (color-titles! @pane))))
   (install-keys! frame))

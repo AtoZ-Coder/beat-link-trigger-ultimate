@@ -26,7 +26,8 @@
   All sending happens on one background thread, so player packets are
   never held up by the network, and a problem with one target never
   affects the others."
-  (:require [beat-link-trigger.log-limit :as log-limit]
+  (:require [beat-link-trigger.sim-feed :as sim-feed]
+            [beat-link-trigger.log-limit :as log-limit]
             [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.session-log :as session-log]
             [clojure.string :as str]
@@ -296,7 +297,7 @@
     (if (= source :master)
       (let [current (:player @status)]
         (or (= n current)
-            (and (.isTempoMaster update)
+            (and (sim-feed/master? update)
                  (or beat? (nil? current) (not (:playing? @status))))))
       (= n source))))
 
@@ -345,7 +346,8 @@
   when the player reports beat numbers, otherwise a count of downbeats
   since this player started playing."
   [n]
-  (let [^CdjStatus s (try (.getLatestStatusFor (VirtualCdj/getInstance) (int n)) (catch Throwable _ nil))
+  (let [^CdjStatus s (or (:status (sim-feed/player n))
+                         (try (.getLatestStatusFor (VirtualCdj/getInstance) (int n)) (catch Throwable _ nil)))
         from-track   (when (instance? CdjStatus s) (bar-from-status (.getBeatNumber s) (.getBeatWithinBar s)))]
     (or from-track
         (let [{:keys [bar-count bar-player]} @status]
@@ -405,6 +407,12 @@
                         (newBeat [_ beat]
                           (try (on-beat beat)
                                (catch Throwable t (timbre/error t "Problem reading beat for Tempo Out"))))))
+    (sim-feed/add-listener! ::tempo-out  ; Test Mode players drive Tempo Out like real ones.
+                            (fn [kind value]
+                              (case kind
+                                :status (on-status value)
+                                :beat   (on-beat value)
+                                nil)))
     (.scheduleWithFixedDelay executor
                              ^Runnable (fn [] (try (keep-alive!) (catch Throwable t (timbre/error t "Tempo Out keep-alive"))))
                              250 250 TimeUnit/MILLISECONDS)
