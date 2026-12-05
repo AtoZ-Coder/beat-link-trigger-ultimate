@@ -79,7 +79,7 @@ The preferred style used to draw track waveforms can be set using the menu:Wavef
 The default is CDJ-3000 style three-band waveforms. You can also choose RGB waveforms, which this app draws with blue lows, teal mids and white highs, so no part of any waveform is red and the red playhead needle always stands out.
 
 .Player Status window showing three-band waveforms
-image::PlayerStatus3band.png[Player Status window showing three-band waveforms,600,832]
+image::PlayerStatus3band.png[Waveforms tab showing three-band waveforms,800,500]
 
 You can also use the older monochrome blue waveforms (this was previously possible using a xref:Expressions_TriggerGlobal.adoc#global-setup-expression[Global Setup Expression], but it is now exposed in the Settings window).
 
