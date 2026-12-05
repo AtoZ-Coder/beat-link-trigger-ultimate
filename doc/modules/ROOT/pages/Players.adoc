@@ -5,7 +5,7 @@ Beat Link Trigger can take advantage of track metadata and related information f
 The Player Status window opens when the app starts (uncheck menu:Network[Open Player Status at Launch] if you prefer), and you can reopen it with menu:Network[Show Player Status].
 While no players are on the network it shows "Players offline" and fills in by itself as soon as a player appears.
 
-image:PlayerStatus.png[Player Status Window,599,842]
+image:PlayerStatus.png[Waveforms tab,800,500]
 
 As shown in the example view above, the Player Status window can be a valuable resource on its own for running visuals for a show, even if you don’t have any triggers set up.
 

@@ -32,7 +32,7 @@ The Beat Link computer is the hub. The players feed it, and it sends triggers, c
 ```
 
 <p align="center">
-  <img alt="Player Status with three-band waveforms" src="doc/modules/ROOT/images/PlayerStatus3band.png" width="900">
+  <img alt="Waveforms tab with two players in Test Mode" src="doc/modules/ROOT/images/readme/waveforms.png" width="900">
 </p>
 
 ## Install
@@ -86,6 +86,8 @@ Ctrl+Tab cycles tabs. **View > Move to Display** puts the window on a second scr
 
 ### Rules (no code)
 
+<img alt="Rules in the Triggers tab" src="doc/modules/ROOT/images/readme/rules.png" width="900">
+
 Each rule reads like a sentence: **WHEN** these conditions hold, **THEN** send this, **AT END** send that.
 
 - Conditions: player (Any, Master, 1 to 4), title, artist, track ID, Playing, On-Air, tempo master, BPM range, time or bar position.
@@ -95,9 +97,13 @@ Each rule reads like a sentence: **WHEN** these conditions hold, **THEN** send t
 - **House rules** always run. **DJ sets** load on top, per DJ. Export and import `.bltrules` files between computers.
 - **Lock rules** for the show. Live ticks show which conditions hold right now. **Rule Log** lists the last 50 sends.
 
+<img alt="Rule editor with a hot cue rule" src="doc/modules/ROOT/images/readme/rule-editor.png" width="480">
+
 Guide: [Rules](doc/modules/ROOT/pages/Rules.adoc)
 
 ### Tempo Out
+
+<img alt="Tempo Out tab with four targets" src="doc/modules/ROOT/images/readme/tempo-out.png" width="900">
 
 Sends the master BPM to every target on each change.
 
@@ -116,6 +122,8 @@ MTC follows the master or a chosen player, at 24, 25 or 30 fps, with a start hou
 
 ### Test Mode
 
+<img alt="Test Mode in the Settings tab" src="doc/modules/ROOT/images/readme/test-mode.png" width="900">
+
 **Settings > Test Mode** simulates CDJs when no real players are online. An amber bar marks the window while it runs. Triggers, rules and Tempo Out really send, so you can program and check the rig before the DJs arrive.
 
 ### Session Log
@@ -124,7 +132,11 @@ MTC follows the master or a chosen player, at 24, 25 or 30 fps, with a start hou
 
 ### DJ Chat
 
+<img align="right" alt="DJ Chat panel with QR code and room code" src="doc/modules/ROOT/images/readme/dj-chat.png" width="300">
+
 **Network > DJ Chat** opens a chat between the booth and the DJs over the local network. DJs scan a QR code, or open the address and enter the 4-digit room code, on a phone or laptop. Messages show Delivered and Seen. Tick **Urgent** to flag a message. Quick replies are editable. **New code** makes a new room and disconnects old pages. A **Chat** button sits in the tab bar.
+
+<br clear="right">
 
 ### Check for Updates
 
