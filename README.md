@@ -1,73 +1,172 @@
-# Beat Link Trigger Ultimate
+<p align="center">
+  <img width="160" height="160" alt="Beat Link Trigger Ultimate icon" src="doc/modules/ROOT/images/BLTU-icon.png">
+</p>
 
-<img align="right" width="200" height="200" alt="Beat Link Trigger Ultimate icon"
-     src="doc/modules/ROOT/images/BLTU-icon.png">
+<h1 align="center">Beat Link Trigger Ultimate</h1>
 
-Show monitoring for Pioneer DJ Link players. Beat Link Trigger Ultimate watches CDJs and XDJs on the show network and sends OSC and MIDI timecode to lighting, video, and show software.
+<p align="center">
+  <b>Show monitoring and live OSC for Pioneer DJ Link players.</b><br>
+  Watch every CDJ on the network. Drive lights, video and visuals from what the DJ plays.
+</p>
 
-It is a fork of [Beat Link Trigger](https://github.com/Deep-Symmetry/beat-link-trigger) by [Deep Symmetry](https://deepsymmetry.org), cut down and hardened for live shows.
+<p align="center">
+  <a href="https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/releases/tag/mac-test-build"><b>Download for Mac (Apple Silicon)</b></a>
+  &nbsp;·&nbsp; <a href="#quick-start">Quick start</a>
+  &nbsp;·&nbsp; <a href="#features">Features</a>
+  &nbsp;·&nbsp; <a href="#troubleshooting">Troubleshooting</a>
+  &nbsp;·&nbsp; <a href="doc/modules/ROOT/pages/README.adoc">User guide</a>
+</p>
 
-## What it does
+---
 
-- **Monitors players.** The Player Status window opens at launch and shows one full-width row per player, stacked top to bottom. Each row has the full track title and artist across the top, a big tempo display with pitch and MASTER/SYNC badges, time played and remaining, and a CDJ-3000 style waveform with a fixed center needle, beat and bar lines, and smooth 60 fps scrolling. The mouse wheel zooms the waveform. Rows share the window height, so 2, 4 or 6 players fill the screen.
-- **Clear waveforms.** Three-band CDJ-3000 waveforms by default. RGB waveforms use blue, teal and white, so nothing competes with the red playhead.
-- **Works on a second screen.** **View > Move to Display** sends any window to an external display. Zoom, resize and maximize every window.
-- **Sends OSC from triggers.** Each trigger watches a player and sends `1` to an OSC `host:port` and `/address` when the player starts, and `0` when it stops. Clojure expressions can send anything else.
-- **Sends MIDI timecode.** MTC follows the active player or a chosen player, at 24, 25, or 30 fps, with a start hour.
-- **Shows DJM-A9 mixer data (optional).** **Network > Mixer** shows faders, trim, EQ, color, crossfader and master from an A9, over USB or through an OpenWrt router that bridges the mixer's USB MIDI to OSC. While A9 data arrives, a mixer-shaped panel also appears on the right of Player Status. **Set Up Router...** in the Mixer window installs the bridge on the router for you over SSH. Without an A9 it says "MIDI info not available" and everything else keeps working. See [The Mixer Window](doc/modules/ROOT/pages/Mixer.adoc) and the **[OpenWrt A9 bridge guide](doc/modules/ROOT/pages/MixerBridge.adoc)**.
-- **Diagnoses the network.** **Network > Network Activity** (Cmd+Shift+L) shows a live log of what the app sees on the DJ Link network, and checks player IP addresses you enter by hand.
+A show-performance fork of [Beat Link Trigger](https://github.com/Deep-Symmetry/beat-link-trigger) by [Deep Symmetry](https://deepsymmetry.org). It watches the players, never controls them, and runs fully offline on the local show network.
 
-## Built for the show
+The Beat Link computer is the hub. The players feed it, and it sends triggers, commands, tempo and timecode to the rest of the rig.
 
-- **Fully offline.** Needs no Internet connection at runtime. The user guide is built in. **Help > Check for Updates** is the only thing that goes online, and only when you pick it.
-- **OLED black.** The default "Ultimate (OLED black)" theme uses pure black backgrounds, so OLED screens switch those pixels off: no glow in a dark booth, no burn-in. Colors carry meaning only: green playing, amber master or reconnecting, red problems.
-- **Watch only.** Never sends commands to the players. It cannot load tracks, change settings, or take over sync or tempo master.
-- **Never disappears.** When every player drops off, all windows stay open, the status bar shows "Players offline," and the app reconnects by itself when a player appears.
-- **No pop-ups mid-show.** Errors go to a problem counter in the status bar and the log, never to a dialog that blocks the app.
-- **One slow expression can't stall the rest.** Each trigger's expressions run in their own lane.
+```
+  CDJ / XDJ players ──┐                      ┌──> grandMA3        (OSC)
+  DJM-A9 (optional) ──┼──> Beat Link PC ─────┼──> Resolume        (OSC)
+                      │   rules · tempo · MTC├──> Avolites Titan  (Web API)
+  DJ phones (chat) <──┘                      ├──> TouchDesigner / any OSC
+                                             └──> MTC to desks and DAWs
+```
 
-## Removed from the original
+<p align="center">
+  <img alt="Player Status with three-band waveforms" src="doc/modules/ROOT/images/PlayerStatus3band.png" width="900">
+</p>
 
-Show files, cues, and phrase triggers. MIDI Note, CC, and Clock trigger output (MIDI timecode is the only MIDI output left). Loading tracks or settings onto players and Fader Start. Ableton Link (Carabiner), the OBS overlay web server, the playlist writer, metadata archives for the Opus Quad, and the nREPL IDE connection. Web and email help items.
+## Install
 
-Triggers saved by the original app with MIDI or Link messages load as OSC triggers. Set their target and address.
-
-## Install (macOS, Apple Silicon)
+macOS on Apple Silicon.
 
 1. Open the [mac-test-build release](https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/releases/tag/mac-test-build) and download `Beat-Link-Trigger-Ultimate-<commit>-Apple-Silicon.pkg`.
-2. Double-click it. macOS blocks it the first time, because it is not signed.
-3. Open **System Settings > Privacy & Security**, scroll down to the message about the installer, and click **Open Anyway**. Confirm, then run the installer.
+2. Double-click it. macOS blocks it the first time, because the installer is not signed.
+3. Open **System Settings > Privacy & Security**, scroll to the message about the installer, click **Open Anyway**, and run it.
    Terminal alternative: `xattr -d com.apple.quarantine ~/Downloads/Beat-Link-Trigger-Ultimate-*.pkg`
-4. Launch **Beat Link Trigger Ultimate** from Applications. Allow **Local Network** access when macOS asks, or the app cannot see your players.
-5. Later builds: **Help > Check for Updates** checks GitHub (only when you pick it), downloads the newest installer, verifies it, and opens it. **About** shows which build you have.
+4. Launch **Beat Link Trigger Ultimate** from Applications. Allow **Local Network** access when macOS asks, or the app can't see your players.
 
-To run from source instead, install Java 17 or newer and [Leiningen](https://leiningen.org), then run `lein run`.
+Later builds: **Help > Check for Updates**. **About** shows the build you run.
 
 > [!CAUTION]
 > Don't run rekordbox on the same computer. Both compete for the same network ports.
 
-## DJM-A9 over OpenWrt
+## Quick start
 
-To get A9 mixer data onto the show network without a computer next to the mixer, plug the A9's USB into an OpenWrt router. The app installs and updates the bridge on the router for you. Full steps, autostart and troubleshooting: **[Mixer Bridge on OpenWrt](doc/modules/ROOT/pages/MixerBridge.adoc)**.
+1. **Cable it.** Players and the computer on one wired switch. No Wi-Fi on the DJ Link network.
+2. **Launch.** The main window opens on **Waveforms**. Players appear within seconds. If not, see [Troubleshooting](#troubleshooting).
+3. **Add targets.** Open **Tempo Out** (⌘3) and add your Resolume, grandMA3, Titan or OSC receiver. Press **Test**.
+4. **Make rules.** Open **Triggers** (⌘2), press **+ House rule**, pick conditions and what to send.
+5. **Rehearse.** No players at hand? Turn on **Test Mode** in **Settings** (⌘7) and run the whole show against simulated CDJs.
+6. **Record.** Tick **Network > Record Session Log** before doors open.
 
-## Network setup
+## Features
 
-- Put the players and the computer on one wired switch. Do not use Wi-Fi for any part of the DJ Link network.
-- Use a second network adapter on the computer for the DJ gear if you also need Internet.
-- Players older than the CDJ-900 nexus, the XDJ-RX, and the XDJ-RX2 do not support the full protocol. CDJ-3000s give the most precise position and timecode.
-- Players can use any subnet (for example 169.254.x.x, 10.x.x.x or 192.168.x.x), as long as the computer has an address on the same one. If players don't appear, open **Network > Network Activity**.
+### One tabbed window
 
-## User guide
+Everything lives in one window, with a status bar for player state, master BPM, loaded rule set, MTC and the last OSC message sent.
 
-The full guide is built into the app: **Help > User Guide (local)**. Its source is in [`doc/`](doc/modules/ROOT/pages/README.adoc).
+| Tab | Shortcut | What it does |
+|---|---|---|
+| Waveforms | ⌘1 | One full-width row per player: title, artist, BPM, pitch, MASTER/SYNC, time played and remaining, scrolling waveform |
+| Triggers | ⌘2 | No-code rules, plus classic OSC triggers |
+| Tempo Out | ⌘3 | Master tempo to lighting and video software |
+| Mixer | ⌘4 | DJM-A9 faders, trim, EQ and crossfader |
+| Timecode | ⌘5 | MIDI timecode output |
+| Log | ⌘6 | Live DJ Link network activity |
+| Settings | ⌘7 | Theme, scaling, Test Mode |
+
+Ctrl+Tab cycles tabs. **View > Move to Display** puts the window on a second screen. Every view zooms, resizes and maximizes.
+
+### Waveforms and A9 mixer panel
+
+- CDJ-3000 style three-band waveforms with a fixed center needle, beat and bar lines, 60 fps scrolling. Mouse wheel zooms.
+- Rows share the height, so 2, 4 or 6 players fill the screen.
+- The **A9** toggle shows a mixer-shaped panel beside the decks while DJM-A9 data arrives, over USB or through an [OpenWrt router bridge](doc/modules/ROOT/pages/MixerBridge.adoc).
+- No A9? It says "MIDI info not available" and everything else keeps working. If the A9 is found but the knobs don't move, the panel tells you to check the mixer's **MIDI ON/OFF** button.
+
+### Rules (no code)
+
+Each rule reads like a sentence: **WHEN** these conditions hold, **THEN** send this, **AT END** send that.
+
+- Conditions: player (Any, Master, 1 to 4), title, artist, track ID, Playing, On-Air, tempo master, BPM range, time or bar position.
+- **Hot cue triggers**: fire when a hot cue (A to H) or memory cue is reached or jumped onto.
+- Also fire on a time, a bar, every N bars, track start or stop.
+- Send OSC (numbers, text, or live BPM, title, artist, beat in bar), or fire and release Avolites playbacks.
+- **House rules** always run. **DJ sets** load on top, per DJ. Export and import `.bltrules` files between computers.
+- **Lock rules** for the show. Live ticks show which conditions hold right now. **Rule Log** lists the last 50 sends.
+
+Guide: [Rules](doc/modules/ROOT/pages/Rules.adoc)
+
+### Tempo Out
+
+Sends the master BPM to every target on each change.
+
+| Target | Transport | Default port |
+|---|---|---|
+| Resolume | OSC | 7000 |
+| grandMA3 | OSC command | 8000 |
+| Avolites Titan | Web API | 4430 |
+| TouchDesigner / any OSC | OSC, with beat messages | 7000 |
+
+**Resync every N bars** sends Resolume's Resync on the downbeat, so the clip clock stays locked to the track. Guide: [Tempo Out](doc/modules/ROOT/pages/TempoOut.adoc)
+
+### MIDI timecode out
+
+MTC follows the master or a chosen player, at 24, 25 or 30 fps, with a start hour. Lighting desks, media servers and DAWs lock to the player's track position. Guide: [MIDI Timecode](doc/modules/ROOT/pages/MidiTimecode.adoc)
+
+### Test Mode
+
+**Settings > Test Mode** simulates CDJs when no real players are online. An amber bar marks the window while it runs. Triggers, rules and Tempo Out really send, so you can program and check the rig before the DJs arrive.
+
+### Session Log
+
+**Network > Record Session Log** writes a timestamped record of tracks, tempo, rule sends and connection health to `~/Documents/BLT Ultimate Logs`. Use it to find out what happened after a show.
+
+### DJ Chat
+
+**Network > DJ Chat** opens a chat between the booth and the DJs over the local network. DJs scan a QR code, or open the address and enter the 4-digit room code, on a phone or laptop. Messages show Delivered and Seen. Tick **Urgent** to flag a message. Quick replies are editable. **New code** makes a new room and disconnects old pages. A **Chat** button sits in the tab bar.
+
+### Check for Updates
+
+**Help > Check for Updates** is the only thing that goes online, and only when you pick it. It downloads the newest installer with progress, verifies it, and opens it.
+
+### Built for the show
+
+- **Fully offline.** No Internet needed at runtime. The user guide is built in.
+- **Watch only.** Never sends commands to players. It can't load tracks or take tempo master.
+- **Never disappears.** When all players drop off, windows stay open, the status bar shows "Players offline · reconnecting", and the app reconnects by itself.
+- **No pop-ups mid-show.** Errors go to a problem counter in the status bar and the log.
+- **OLED black theme.** Pure black backgrounds for dark booths. Green means playing, amber master or reconnecting, red a problem.
+- **Track info guard.** Retries stalled track info loads and tells you why they stall.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| No players appear | Check the switch and cables. Give the computer an address on the players' subnet (169.254.x.x, 10.x.x.x or 192.168.x.x). Open the **Log** tab (⌘⇧L) to see what arrives, and enter a player IP by hand to test it. Check macOS **Local Network** permission. |
+| Players show, but no title, artist or waveform | Turn on **Network > Use Real Player Number?**, then go offline and online. With 4 players on the network, free one number from 1 to 4 for the app. Non-rekordbox tracks need this too. |
+| Track info stops loading mid-show | The app retries by itself and posts the reason in the status bar. Check the cable to the named player. |
+| A9 found, knobs and faders don't move | Press **MIDI ON/OFF** on the A9 so it lights, then move a fader. Over a router, check the bridge in **Network > Mixer**. |
+| A target gets nothing | Press **Test** in Tempo Out or the rule editor. Check IP, port and the receiver's OSC input setting. A firewall on the receiving computer blocks OSC too. |
+| Installer blocked | See [Install](#install) step 3. |
+
+Older players (before CDJ-900 nexus, XDJ-RX, XDJ-RX2) don't support the full protocol. CDJ-3000s give the most precise position and timecode.
+
+## Removed from the original
+
+Show files, cues, phrase triggers, MIDI Note/CC/Clock output, loading tracks onto players, Fader Start, Ableton Link, the OBS overlay server, the playlist writer, Opus Quad metadata archives and the nREPL connection. Triggers saved by the original app with MIDI or Link messages load as OSC triggers.
+
+## Run from source
+
+Install Java 17 or newer and [Leiningen](https://leiningen.org), then run `lein run`.
 
 ## Reporting problems
 
-Open an [issue](https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/issues) with the app version, operating system, player models, and logs (**Help > Open Logs Folder**). Report problems with this fork here, not to Deep Symmetry.
+Open an [issue](https://github.com/AtoZ-Coder/beat-link-trigger-ultimate/issues) with the build (from **About**), macOS version, player models, and logs (**Help > Open Logs Folder**, plus a session log if you have one). Report problems with this fork here, not to Deep Symmetry.
 
 ## Credits
 
-Beat Link Trigger was created by James Elliott and [Deep Symmetry, LLC](https://deepsymmetry.org), and is built on their [Beat Link](https://github.com/Deep-Symmetry/beat-link) library and the protocol research in [dysentery](https://github.com/Deep-Symmetry/dysentery). Nearly everything in this app is their work. If it helps your shows, consider supporting the original project via [Liberapay](https://liberapay.com/deep-symmetry/donate).
+Beat Link Trigger was created by James Elliott and [Deep Symmetry, LLC](https://deepsymmetry.org), and is built on their [Beat Link](https://github.com/Deep-Symmetry/beat-link) library and the protocol research in [dysentery](https://github.com/Deep-Symmetry/dysentery). Nearly everything in this app is their work. If it helps your shows, support the original project via [Liberapay](https://liberapay.com/deep-symmetry/donate).
 
 This is not a sanctioned implementation of the Pioneer DJ Link protocol, and neither Deep Symmetry nor AlphaTheta endorses it. Use at your own risk.
 
