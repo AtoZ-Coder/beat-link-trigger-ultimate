@@ -95,6 +95,8 @@
                     (reify Receiver
                       (send [_ message _]
                         (try
+                          (when (and (instance? ShortMessage message) (= 0xF8 (.getStatus ^ShortMessage message)))
+                            (swap! state assoc :last-clock-ms (now)))
                           (when (instance? ShortMessage message)
                             (let [^ShortMessage m message]
                               (when-let [{:keys [type channel number value]}
@@ -187,10 +189,12 @@
                   (when (and ch n v) (handle-message :osc ch n v :note)))))
       (handle server "/djm/status"
               (fn [{:keys [args src-host]}]
-                (swap! state assoc :bridge {:at     (now)
-                                            :state  (str (first args))
-                                            :device (some-> (second args) str)
-                                            :host   (source-ip src-host)})))
+                (swap! state (fn [s]
+                               (cond-> (assoc s :bridge {:at     (now)
+                                                         :state  (str (first args))
+                                                         :device (some-> (second args) str)
+                                                         :host   (source-ip src-host)})
+                                 (= "clock" (some-> (nth args 2 nil) str)) (assoc :last-clock-ms (now)))))))
       (reset! osc-server {:server server :port port})
       (swap! state assoc :osc-error nil)
       (timbre/info "Listening for mixer bridge OSC on port" port))
@@ -239,19 +243,44 @@
 
 ;; What the window shows.
 
+(defonce ^{:private true :doc "Whether the MIDI ON/OFF hint has been logged, so it is logged once."}
+  midi-hint-logged?
+  (atom false))
+
+(def midi-off-hint
+  "What to check when the A9 is found but sends no knob data."
+  "Is the MIDI ON/OFF button on the mixer lit? The A9 sends only MIDI clock until it is pressed.")
+
+(defn- no-knob-data-text
+  "The note shown while the mixer is connected but no control has moved.
+  When MIDI clock is arriving the mixer is talking but its MIDI controls
+  are off, the usual cause being the MIDI ON/OFF button. Logged once."
+  [last-message-ms last-clock-ms]
+  (if (and (nil? last-message-ms) last-clock-ms (< (- (now) last-clock-ms) 5000))
+    (do (when (compare-and-set! midi-hint-logged? false true)
+          (timbre/warn "A9 found, but it sends only MIDI clock and no knob data." midi-off-hint))
+        (str "   \u00b7   A9 found, but no knob data. " midi-off-hint))
+    (if last-message-ms
+      (do (reset! midi-hint-logged? false)
+          (str "   \u00b7   last move " (quot (- (now) last-message-ms) 1000) "s ago"))
+      "   \u00b7   no knob or fader moves received yet. Move one; if nothing shows, is MIDI ON/OFF on the mixer lit?")))
+
 (defn availability
   "Says whether MIDI mixer data is coming in. Returns
   `{:available? bool :source :usb|:osc|nil :text string}`."
   []
-  (let [{:keys [usb bridge osc-error]} @state
-        bridge-fresh? (and bridge (< (- (now) (:at bridge)) heartbeat-timeout-ms))]
+  (let [{:keys [usb bridge osc-error last-message-ms last-clock-ms]} @state
+        bridge-fresh? (and bridge (< (- (now) (:at bridge)) heartbeat-timeout-ms))
+        ;; The mixer only sends a control when it moves, so say whether any arrived yet.
+        heard         (no-knob-data-text last-message-ms last-clock-ms)]
     (cond
       usb
-      {:available? true :source :usb :text (str "MIDI info from USB: " usb)}
+      {:available? true :source :usb :text (str "MIDI info from USB: " usb heard)}
 
       (and bridge-fresh? (= "ok" (:state bridge)))
       {:available? true :source :osc :text (str "MIDI info from router " (:host bridge)
-                                                (when (seq (:device bridge)) (str ": " (:device bridge))))}
+                                                (when (seq (:device bridge)) (str ": " (:device bridge)))
+                                                heard)}
 
       bridge-fresh?
       {:available? false :source nil :text (str "MIDI info not available. Router " (:host bridge)

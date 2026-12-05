@@ -13,13 +13,15 @@
             [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.rules :as rules]
+            [beat-link-trigger.session-log :as session-log]
+            [beat-link-trigger.sim-feed :as sim-feed]
             [beat-link-trigger.tempo-out :as tempo-out]
             [taoensso.timbre :as timbre])
   (:import [java.net HttpURLConnection URL]
            [java.util.concurrent ArrayBlockingQueue ScheduledThreadPoolExecutor ThreadFactory ThreadPoolExecutor
             TimeUnit]
            [org.deepsymmetry.beatlink CdjStatus]
-           [org.deepsymmetry.beatlink.data CueList$Entry MetadataFinder TimeFinder TrackMetadata]))
+           [org.deepsymmetry.beatlink.data CueList CueList$Entry MetadataFinder TimeFinder TrackMetadata]))
 
 (defonce ^{:doc "The rules, as saved: `:house` and `:dj` rule vectors,
   `:set-name` (the DJ set loaded, or `nil`), `:sets` (set name to rule
@@ -72,6 +74,7 @@
 ;;; Sending.
 
 (defn- log! [rule-name what ok?]
+  (session-log/event! "RULE" (str "\"" rule-name "\":") what (if ok? "ok" "FAILED"))
   (swap! rule-log (fn [l] (vec (take-last 50 (conj l {:at (System/currentTimeMillis) :rule rule-name
                                                       :what what :ok? ok?}))))))
 
@@ -131,18 +134,23 @@
     (when (and (instance? CdjStatus st)
                (< (- (System/nanoTime) (.getTimestamp ^CdjStatus st)) 2000000000))
       (let [^CdjStatus st st
+            sim (sim-feed/player n)  ; Test Mode: the simulator knows the track and position.
             mf (MetadataFinder/getInstance)
             tf (TimeFinder/getInstance)
-            ^TrackMetadata md (when (.isRunning mf) (.getLatestMetadataFor mf (int n)))
-            entries (some-> md .getCueList .entries)
-            t   (when (.isRunning tf) (.getTimeFor tf (int n)))]
+            ^TrackMetadata md (when (and (not sim) (.isRunning mf)) (.getLatestMetadataFor mf (int n)))
+            entries (if sim
+                      (some-> ^CueList (get-in sim [:track :cue-list]) .entries)
+                      (some-> md .getCueList .entries))
+            t   (if sim
+                  (:time sim)
+                  (when (.isRunning tf) (.getTimeFor tf (int n))))]
         {:n           n
          :playing?    (.isPlaying st)
          :on-air?     (.isOnAir st)
          :master?     (.isTempoMaster st)
          :bpm         (when (not= 65535 (.getBpm st)) (.getEffectiveTempo st))
-         :title       (some-> md .getTitle)
-         :artist      (some-> md .getArtist .label)
+         :title       (if sim (get-in sim [:track :metadata :title]) (some-> md .getTitle))
+         :artist      (if sim (get-in sim [:track :metadata :artist]) (some-> md .getArtist .label))
          :track-id    (.getRekordboxId st)
          :track       [(.getTrackSourcePlayer st) (str (.getTrackSourceSlot st)) (.getRekordboxId st)]
          :beat        (.getBeatNumber st)
@@ -214,7 +222,7 @@
 
 (defn- tick! []
   (let [now   (System/currentTimeMillis)
-        snaps (into {} (keep (fn [n] (when-let [s (snapshot @status-fn n)] [n s]))) [1 2 3 4])
+        snaps (into {} (keep (fn [n] (when-let [s (snapshot @status-fn n)] [n s]))) [1 2 3 4 5 6])
         prev  @prev-snaps]
     (reset! snapshots snaps)
     (doseq [rule (runnable)]

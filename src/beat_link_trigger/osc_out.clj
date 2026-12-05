@@ -6,6 +6,7 @@
   the background every 15 seconds, so a target whose IP address
   changes keeps receiving without a restart."
   (:require [beat-link-trigger.log-limit :as log-limit]
+            [beat-link-trigger.session-log :as session-log]
             [clojure.string :as str]
             [taoensso.timbre :as timbre]))
 
@@ -89,11 +90,18 @@
            (.setDaemon true)
            (.start))))
 
-(defn send!
-  "Sends an OSC message with `args` to `address` at the `host:port`
-  `target-text`. Returns `true` if sent. Logs and returns `false` on
-  any problem, never throws."
-  [target-text address & args]
+(defonce ^{:doc "The newest message [[send!]] tried, as `{:at millis
+  :target t :address a :args args :ok? sent?}`, for the status bar."}
+  last-sent
+  (atom nil))
+
+(defonce ^{:doc "Target text to whether the last message sent to it went out."}
+  target-ok
+  (atom {}))
+
+(defn- send-now!
+  "Does the work of [[send!]]."
+  [target-text address args]
   (try
     (if-let [target (parse-target target-text)]
       (if (valid-address? address)
@@ -106,3 +114,15 @@
     (catch Throwable t
       (log-limit/error! [::send target-text address] t (str "Problem sending OSC to " target-text " " address))
       false)))
+
+(defn send!
+  "Sends an OSC message with `args` to `address` at the `host:port`
+  `target-text`. Returns `true` if sent. Logs and returns `false` on
+  any problem, never throws."
+  [target-text address & args]
+  (let [ok? (send-now! target-text address args)]
+    (reset! last-sent {:at (System/currentTimeMillis) :target target-text :address address :args args :ok? ok?})
+    (swap! target-ok assoc target-text ok?)
+    (when (session-log/recording?)
+      (session-log/event! "OSC" target-text address (pr-str (vec args)) (if ok? "sent" "FAILED")))
+    ok?))

@@ -5,8 +5,8 @@
 
   * Resolume: `/composition/tempocontroller/tempo` as a 0 to 1 float
     over Resolume's 20 to 500 BPM range, plus an optional
-    `/composition/tempocontroller/resync` on each downbeat so the bar
-    lines up.
+    `/composition/tempocontroller/resync` on the downbeat of every Nth
+    bar (off by default, N is 4 unless changed).
   * grandMA3: a command line such as `Master 3.1 At BPM 128.0` sent to
     the desk's OSC command address (default `/gma3/cmd`).
   * Avolites Titan: an HTTP request to the console's Web API (port
@@ -26,8 +26,10 @@
   All sending happens on one background thread, so player packets are
   never held up by the network, and a problem with one target never
   affects the others."
-  (:require [beat-link-trigger.log-limit :as log-limit]
+  (:require [beat-link-trigger.sim-feed :as sim-feed]
+            [beat-link-trigger.log-limit :as log-limit]
             [beat-link-trigger.osc-out :as osc-out]
+            [beat-link-trigger.session-log :as session-log]
             [clojure.string :as str]
             [taoensso.timbre :as timbre])
   (:import [java.net HttpURLConnection URL]
@@ -41,7 +43,7 @@
 
 (def kinds
   "The target types, in menu order, with their defaults."
-  [{:kind :resolume :label "Resolume"                 :port 7000 :address ""          :resync? true}
+  [{:kind :resolume :label "Resolume"                 :port 7000 :address ""}
    {:kind :ma3      :label "grandMA3"                 :port 8000 :address "/gma3/cmd" :master "3.1"}
    {:kind :titan    :label "Avolites Titan"           :port 4430
     :address "/titan/script/2/Masters/SetSpeed?handle_titanId=1612&value={bpm}"}
@@ -63,7 +65,10 @@
             :host-port (str "127.0.0.1:" (:port defaults))
             :address   ""
             :master    "3.1"
-            :resync?   false
+            ;; :resync? was the old always-on bar-1 resync. It is ignored now, so targets saved with it
+            ;; on don't start resyncing again. :resync-on? and :resync-bars replace it.
+            :resync-on?  false
+            :resync-bars 4
             :beat?     false
             :downbeat? false
             :playing?  false}
@@ -127,17 +132,34 @@
     :osc      [[(str (prefix address) "/bpm") (float bpm)]]
     nil))
 
+(defn resync-bars
+  "How many bars apart Resolume resyncs go out for target `t`: a whole
+  number from 1 to 64, 4 when missing or damaged."
+  [t]
+  (let [n (:resync-bars t)]
+    (if (and (integer? n) (<= 1 n 64)) (int n) 4)))
+
+(defn resync-due?
+  "True when target `t` wants a resync on this beat: resync is on, this
+  is a downbeat, and `bar` (bars counted from the start of the track,
+  or from when playback started if that is unknown) is a multiple of
+  the target's bar count."
+  [t beat-in-bar bar]
+  (boolean (and (:resync-on? t) (= 1 beat-in-bar) (integer? bar) (zero? (mod bar (resync-bars t))))))
+
 (defn beat-messages
   "The OSC messages to send on a beat, given its position in the bar (1
-  to 4)."
-  [{:keys [kind address resync? beat? downbeat?]} beat-in-bar]
-  (case kind
-    :resolume (when (and resync? (= 1 beat-in-bar))
-                [["/composition/tempocontroller/resync" (int 1)]])
-    :osc      (cond-> []
-                beat?                             (conj [(str (prefix address) "/beat") (int beat-in-bar)])
-                (and downbeat? (= 1 beat-in-bar)) (conj [(str (prefix address) "/downbeat") (int 1)]))
-    nil))
+  to 4) and, for Resolume resync, the bar number."
+  ([t beat-in-bar] (beat-messages t beat-in-bar nil))
+  ([{:keys [kind address beat? downbeat?] :as t} beat-in-bar bar]
+    (case kind
+      ;; Resync only every Nth bar, and only when asked: a resync on every bar jolted Resolume's clips.
+      :resolume (when (resync-due? t beat-in-bar bar)
+                  [["/composition/tempocontroller/resync" (int 1)]])
+      :osc      (cond-> []
+                  beat?                             (conj [(str (prefix address) "/beat") (int beat-in-bar)])
+                  (and downbeat? (= 1 beat-in-bar)) (conj [(str (prefix address) "/downbeat") (int 1)]))
+      nil)))
 
 (defn playing-messages
   "The OSC messages to send when the source starts or stops playing."
@@ -197,6 +219,9 @@
     (filter :enabled? (:targets @config))))
 
 (defn- record! [id ok? what]
+  (when (session-log/recording?)
+    (session-log/event! "TEMPO" (str (or (:name (first (filter #(= id (:id %)) (:targets @config)))) id) ":")
+                        what (if ok? "ok" "FAILED")))
   (swap! status assoc-in [:sent id] {:at (System/currentTimeMillis) :ok? ok? :what what}))
 
 (defn- send-to!
@@ -272,7 +297,7 @@
     (if (= source :master)
       (let [current (:player @status)]
         (or (= n current)
-            (and (.isTempoMaster update)
+            (and (sim-feed/master? update)
                  (or beat? (nil? current) (not (:playing? @status))))))
       (= n source))))
 
@@ -302,18 +327,42 @@
         (do (swap! status assoc :player n :live? true)
             (reset! last-heard (System/currentTimeMillis))))
       (when (not= playing was-playing)
-        (swap! status assoc :playing? playing :beat (when playing (:beat @status)))
+        (swap! status assoc :playing? playing :beat (when playing (:beat @status)) :bar-count nil)
         (run-later #(doseq [t (active-targets)]
                       (send-to! t (playing-messages t playing) (if playing "Playing" "Stopped"))))))))
+
+(defn bar-from-status
+  "Works out which bar of the track a downbeat starts, counted from 0,
+  from the player's latest status. The status can lag the beat packet
+  by one beat, so a status still showing beat 4 means the next beat.
+  Returns nil when the player doesn't report a beat number."
+  [beat-number beat-in-bar-of-status]
+  (when (and (integer? beat-number) (pos? beat-number))
+    (let [b (if (= 1 beat-in-bar-of-status) beat-number (inc beat-number))]
+      (quot (dec b) 4))))
+
+(defn- downbeat-bar
+  "The bar number for a downbeat from player `n`: the bar of the track
+  when the player reports beat numbers, otherwise a count of downbeats
+  since this player started playing."
+  [n]
+  (let [^CdjStatus s (or (:status (sim-feed/player n))
+                         (try (.getLatestStatusFor (VirtualCdj/getInstance) (int n)) (catch Throwable _ nil)))
+        from-track   (when (instance? CdjStatus s) (bar-from-status (.getBeatNumber s) (.getBeatWithinBar s)))]
+    (or from-track
+        (let [{:keys [bar-count bar-player]} @status]
+          (if (and (= n bar-player) bar-count) (inc bar-count) 0)))))
 
 (defn- on-beat
   [^Beat beat]
   (when (and (instance? Beat beat) (source-matches? beat true))
     (let [n      (.getDeviceNumber beat)
-          in-bar (.getBeatWithinBar beat)]
+          in-bar (.getBeatWithinBar beat)
+          bar    (when (= 1 in-bar) (downbeat-bar n))]
       (when (usable-tempo? beat)
         (note-tempo! n (.getEffectiveTempo beat)))
       (swap! status assoc :beat in-bar :player n)
+      (when bar (swap! status assoc :bar-count bar :bar-player n))
       (let [bpm (:bpm @status)]
         (run-later (fn []
                      (let [targets (active-targets)]
@@ -321,7 +370,9 @@
                        ;; history isn't flooded with a line per beat.
                        (when bpm (send-tempo! (remove #(#{:ma3 :titan} (:kind %)) targets) bpm))
                        (doseq [t targets]
-                         (send-to! t (beat-messages t in-bar) (str "Beat " in-bar))))))))))
+                         (send-to! t (beat-messages t in-bar bar)
+                                   (if (resync-due? t in-bar bar) (str "Beat 1, resync (bar " (inc bar) ")")
+                                       (str "Beat " in-bar)))))))))))
 
 (defn- keep-alive!
   "Runs every 250 ms on the sending thread: resends the last good BPM to
@@ -356,6 +407,12 @@
                         (newBeat [_ beat]
                           (try (on-beat beat)
                                (catch Throwable t (timbre/error t "Problem reading beat for Tempo Out"))))))
+    (sim-feed/add-listener! ::tempo-out  ; Test Mode players drive Tempo Out like real ones.
+                            (fn [kind value]
+                              (case kind
+                                :status (on-status value)
+                                :beat   (on-beat value)
+                                nil)))
     (.scheduleWithFixedDelay executor
                              ^Runnable (fn [] (try (keep-alive!) (catch Throwable t (timbre/error t "Tempo Out keep-alive"))))
                              250 250 TimeUnit/MILLISECONDS)
@@ -367,7 +424,8 @@
   [t]
   (when (and (map? t) (#{:resolume :ma3 :titan :osc} (:kind t)))
     (merge (new-target (:kind t) (str (or (:name t) (kind-label (:kind t)))))
-           (select-keys t [:id :name :enabled? :host-port :address :master :resync? :beat? :downbeat? :playing?]))))
+           (select-keys t [:id :name :enabled? :host-port :address :master :resync-on? :resync-bars
+                           :beat? :downbeat? :playing?]))))
 
 (defn configure!
   "Replaces the settings (as saved in the preferences) and starts
