@@ -265,6 +265,25 @@
     (reload-list (:id (first (:targets cfg))))
     (show-target)
     (check)
+    ;; The tab is built before saved settings are restored at startup, so follow the settings when
+    ;; they change from outside: otherwise saved targets only appeared after adding a new one.
+    (add-watch tempo-out/config ::window
+               (fn [_ _ old new]
+                 (when (or (not= (map :id (:targets old)) (map :id (:targets new)))
+                           (not= (:enabled? old) (:enabled? new))
+                           (not= (:source old) (:source new)))
+                   (seesaw/invoke-later
+                    (let [cfg @tempo-out/config]
+                      (when (not= (boolean (seesaw/value enabled)) (boolean (:enabled? cfg)))
+                        (seesaw/value! enabled (boolean (:enabled? cfg))))
+                      (let [label (some (fn [[k l]] (when (= k (:source cfg)) l)) source-choices)]
+                        (when (and label (not= label (seesaw/selection source)))
+                          (seesaw/selection! source label)))
+                      (when (not= (map :id (:targets cfg)) (enumeration-seq (.elements model)))
+                        (reload-list (or (some-> (seesaw/selection targets) target-by-id :id)
+                                         (:id (first (:targets cfg)))))
+                        (show-target)
+                        (check)))))))
     (seesaw/listen root :window-closed (fn [_] (.stop ^Timer timer)))
     (ui-scale/fit-window! root :tempo-out {:min-w 560 :min-h 380 :default-w 880 :default-h 520})
     root))
