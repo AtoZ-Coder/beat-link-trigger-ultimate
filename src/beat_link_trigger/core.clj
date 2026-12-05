@@ -4,6 +4,7 @@
   (:require [beat-link-trigger.keep-awake :as keep-awake]
             [beat-link-trigger.logs :as logs]
             [beat-link-trigger.menus :as menus]
+            [beat-link-trigger.dj-chat-window :as dj-chat-window]
             [beat-link-trigger.mixer :as mixer]
             [beat-link-trigger.mtc-window :as mtc-window]
             [beat-link-trigger.tempo-out-window :as tempo-out-window]
@@ -51,6 +52,7 @@
   (mtc-window/restore-from-preferences)
   (tempo-out-window/restore-from-preferences)
   (mixer/start!)
+  (dj-chat-window/restore-from-preferences)
   ;; Open Player Status right away, in front. It shows that players are offline until they appear.
   (when (triggers/player-status-on-launch?)
     (triggers/show-player-status)))

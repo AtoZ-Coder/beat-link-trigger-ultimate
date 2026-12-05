@@ -15,6 +15,7 @@
                  [com.fifesoft/rsyntaxtextarea "3.6.0"]
                  [com.formdev/flatlaf "3.7.2"]
                  [com.github.mwiede/jsch "2.28.8"]
+                 [com.google.zxing/core "3.5.4"]
                  [com.fzakaria/slf4j-timbre "0.4.1"]
                  [com.github.Dansoftowner/jSystemThemeDetector "3.9.1"]
                  [com.github.jiconfont/jiconfont-font_awesome "4.7.0.1"]
