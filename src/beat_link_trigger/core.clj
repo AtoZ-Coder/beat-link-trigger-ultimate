@@ -8,6 +8,8 @@
             [beat-link-trigger.mtc-window :as mtc-window]
             [beat-link-trigger.tempo-out-window :as tempo-out-window]
             [beat-link-trigger.network-log :as network-log]
+            [beat-link-trigger.metadata-guard :as metadata-guard]
+            [beat-link-trigger.session-log :as session-log]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.settings :as settings]
             [beat-link-trigger.triggers :as triggers]
@@ -41,6 +43,8 @@
   "Called at startup to set up the Triggers window."
   [_options]
   (autosave/restore-latest!)  ; Before anything reads the preferences.
+  (session-log/restore-from-preferences)  ; Keep recording across a restart.
+  (metadata-guard/start!)  ; Keeps track info loading for every player.
   (seesaw/invoke-now
    (.setContextClassLoader (Thread/currentThread) @dynamic-class-loader)  ; This is getting reset somewhere.
    (triggers/start))

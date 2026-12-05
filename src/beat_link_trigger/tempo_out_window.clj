@@ -49,7 +49,8 @@
 
 (def ^:private hints
   {:resolume (str "In Resolume: Preferences > OSC, turn on OSC Input (port 7000 by default). "
-                  "Sends BPM only.")
+                  "Resync sends Resolume's Resync on the downbeat of every Nth bar of the track, "
+                  "so its bar lines up with the DJ's. Leave it off to send BPM only.")
    :ma3      (str "In grandMA3: Menu > In & Out > OSC, add a line with Receive and Receive Command on. "
                   "Use its port (8000 by default) and prefix (address /gma3/cmd for prefix gma3, /cmd for none). "
                   "Speed masters run 0 to 225 BPM. The BPM is sent on change and every 5 seconds.")
@@ -116,7 +117,9 @@
         addr-f     (seesaw/text :columns 16)
         master-l   (seesaw/label :text "Speed master:")
         master-f   (seesaw/text :columns 6)
-        resync-f   (seesaw/checkbox :text "Resync on bar 1")
+        resync-f   (seesaw/checkbox :text "Resync every")
+        bars-f     (seesaw/spinner :model (seesaw/spinner-model 4 :from 1 :to 64 :by 1))
+        bars-l     (seesaw/label :text "bars")
         beat-f     (seesaw/checkbox :text "Beat 1-4 (prefix/beat)")
         down-f     (seesaw/checkbox :text "Downbeat (prefix/downbeat)")
         play-f     (seesaw/checkbox :text "Playing 1/0 (prefix/playing)")
@@ -132,7 +135,7 @@
                             ["Host:port:" "align right"] [host-f "growx, wmin 80, wrap"]
                             [addr-label "align right"] [addr-f "growx, wmin 80, wrap"]
                             [master-l "align right"] [master-f "wrap"]
-                            [resync-f "skip 1, wrap"]
+                            [resync-f "skip 1, split 3"] [bars-f "w 60!"] [bars-l "wrap"]
                             [beat-f "skip 1, wrap"]
                             [down-f "skip 1, wrap"]
                             [play-f "skip 1, wrap"]
@@ -157,7 +160,8 @@
                             (seesaw/text! host-f (:host-port t))
                             (seesaw/text! addr-f (:address t))
                             (seesaw/text! master-f (:master t))
-                            (seesaw/value! resync-f (:resync? t))
+                            (seesaw/value! resync-f (boolean (:resync-on? t)))
+                            (seesaw/value! bars-f (tempo-out/resync-bars t))
                             (seesaw/value! beat-f (:beat? t))
                             (seesaw/value! down-f (:downbeat? t))
                             (seesaw/value! play-f (:playing? t))
@@ -166,7 +170,7 @@
                                                              "Address prefix:"))
                               (doseq [w [addr-label addr-f]] (seesaw/config! w :visible? (not= kind :resolume)))
                               (doseq [w [master-l master-f]] (seesaw/config! w :visible? (= kind :ma3)))
-                              (seesaw/config! resync-f :visible? false)
+                              (doseq [w [resync-f bars-f bars-l]] (seesaw/config! w :visible? (= kind :resolume)))
                               (doseq [w [beat-f down-f play-f]] (seesaw/config! w :visible? (= kind :osc)))
                               (seesaw/text! hint (hints kind)))))
                         (finally (reset! loading? false))))
@@ -254,8 +258,9 @@
                          (show-target)))))
     (doseq [[field k] [[name-f :name] [host-f :host-port] [addr-f :address] [master-f :master]]]
       (seesaw/listen field :document (fn [_] (edit k (seesaw/text field)))))
-    (doseq [[box k] [[on-f :enabled?] [resync-f :resync?] [beat-f :beat?] [down-f :downbeat?] [play-f :playing?]]]
+    (doseq [[box k] [[on-f :enabled?] [resync-f :resync-on?] [beat-f :beat?] [down-f :downbeat?] [play-f :playing?]]]
       (seesaw/listen box :item-state-changed (fn [_] (edit k (seesaw/value box)))))
+    (seesaw/listen bars-f :state-changed (fn [_] (edit :resync-bars (int (seesaw/value bars-f)))))
     (seesaw/listen test-btn :action-performed (fn [_] (when-let [t (selected)] (tempo-out/test-target! t))))
     (reload-list (:id (first (:targets cfg))))
     (show-target)

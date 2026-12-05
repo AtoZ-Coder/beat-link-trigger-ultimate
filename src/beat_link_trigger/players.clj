@@ -2,6 +2,7 @@
   "Provides the user interface for seeing the status of active
   players."
   (:require [beat-link-trigger.a9-panel :as a9]
+            [beat-link-trigger.metadata-guard :as metadata-guard]
             [beat-link-trigger.connection :as connection]
             [beat-link-trigger.mixer :as mixer]
             [beat-link-trigger.palette :as palette]
@@ -570,9 +571,11 @@
                                       :background card
                                       :constraints [(str "insets " gap " " (scaled s 10) " " gap " " (scaled s 10)
                                                          ", gap " (scaled s 10))
-                                                    "[][grow 0, shrink 0][grow][][][][]" ""]
+                                                    "[][grow 0, shrink 50][grow][][][][]" ""]
                                       :items [[player "aligny center"]
-                                              [title-label "aligny center"]
+                                              ;; A long title may shrink: it must never push the row wider
+                                              ;; than the window, or the tempo block slides out of view.
+                                              [title-label "aligny center, wmin 0"]
                                               [artist-label "aligny center, wmin 0, growx"]
                                               [on-air "aligny center"]
                                               [time "aligny center"]
@@ -595,7 +598,10 @@
         wave-panel (mig/mig-panel
                     :background card
                     :constraints ["insets 0, gap 0, fill" "[grow]" "[grow]"]
-                    :items [[(or detail preview) (str "grow, push, wmin " (scaled s 300) ", hmin " (scaled s 60))]])
+                    ;; Fixed preferred width: the waveform component asks for the whole track's width once a
+                    ;; track loads, which used to widen the row and push the tempo block off to the right.
+                    :items [[(or detail preview) (str "grow, push, w " (scaled s 60) ":" (scaled s 300)
+                                                      ", hmin " (scaled s 60))]])
         row        (seesaw/border-panel :id (keyword (str "player-" n))
                                         :background card
                                         :north header
@@ -633,6 +639,7 @@
         tempo          (scaled-canvas s 200 80 (partial paint-big-tempo n))
         big-tempo      tempo
         last-tempo     (atom nil)
+        last-note      (atom nil)  ; Track info guard's note while this player's info is missing.
         small-font     (let [^Font base (UIManager/getFont "Label.font")]
                          (.deriveFont base (float (* s 10.5))))
         title-label    (seesaw/label :text "[track metadata not available]"
@@ -763,6 +770,13 @@
                                  (when (not= @last-on-air (on-air? n))
                                    (reset! last-on-air (on-air? n))
                                    (seesaw/repaint! on-air))
+                                 (let [note (get @metadata-guard/notes n)]
+                                   (when (not= note @last-note)
+                                     (reset! last-note note)
+                                     (if (and note (nil? (.getLatestMetadataFor metadata-finder (int n))))
+                                       (seesaw/invoke-soon (seesaw/config! title-label :text note))
+                                       (update-metadata-labels (.getLatestMetadataFor metadata-finder (int n))
+                                                               n title-label artist-label))))
                                  (when (not= @last-tempo (tempo-values n))
                                    (reset! last-tempo (tempo-values n))
                                    (seesaw/repaint! tempo))))
@@ -1022,6 +1036,26 @@
     (.setBackground Color/BLACK)
     (.setVisible false)))
 
+(defn- fit-to-view
+  "Wraps the player grid so it is always exactly as wide as the space
+  beside the A9 panel, and as tall unless the rows need more height
+  (then it scrolls up and down). It never scrolls sideways, so the
+  tempo and master block at the right of each row stays in view."
+  ^JComponent [^JComponent grid]
+  (let [holder (proxy [JPanel javax.swing.Scrollable] [(java.awt.BorderLayout.)]
+                 (getPreferredScrollableViewportSize [] (.getPreferredSize ^JPanel this))
+                 (getScrollableUnitIncrement [_ _ _] (int 16))
+                 (getScrollableBlockIncrement [^java.awt.Rectangle r _ _] (int (.height r)))
+                 (getScrollableTracksViewportWidth [] true)
+                 (getScrollableTracksViewportHeight []
+                   (let [^java.awt.Component parent (.getParent ^JPanel this)]
+                     (boolean (and parent (>= (.getHeight parent) (.height (.getMinimumSize ^JPanel this))))))))]
+    (.setBackground ^JPanel holder palette/chrome)
+    (.add ^JPanel holder grid java.awt.BorderLayout/CENTER)
+    (doto (javax.swing.JScrollPane. holder javax.swing.JScrollPane/VERTICAL_SCROLLBAR_AS_NEEDED
+                                    javax.swing.JScrollPane/HORIZONTAL_SCROLLBAR_NEVER)
+      (.setBorder (javax.swing.BorderFactory/createEmptyBorder)))))
+
 (defn- create-window
   "Creates the Waveforms tab (formerly the Player Status window). The
   player cells are scaled, and arranged in the number of columns, that
@@ -1074,10 +1108,7 @@
                           (.removeAll root)
                           (.add root ^java.awt.Component (seesaw/border-panel
                                       :background palette/chrome
-                                      :center (seesaw/scrollable
-                                               (players-present visible no-players columns)
-                                               :hscroll :as-needed :vscroll :as-needed
-                                               :border (javax.swing.BorderFactory/createEmptyBorder))
+                                      :center (fit-to-view (players-present visible no-players columns))
                                       :east a9-panel)
                                 java.awt.BorderLayout/CENTER)
                           (.revalidate root)

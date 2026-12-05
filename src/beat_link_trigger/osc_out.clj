@@ -6,6 +6,7 @@
   the background every 15 seconds, so a target whose IP address
   changes keeps receiving without a restart."
   (:require [beat-link-trigger.log-limit :as log-limit]
+            [beat-link-trigger.session-log :as session-log]
             [clojure.string :as str]
             [taoensso.timbre :as timbre]))
 
@@ -122,4 +123,6 @@
   (let [ok? (send-now! target-text address args)]
     (reset! last-sent {:at (System/currentTimeMillis) :target target-text :address address :args args :ok? ok?})
     (swap! target-ok assoc target-text ok?)
+    (when (session-log/recording?)
+      (session-log/event! "OSC" target-text address (pr-str (vec args)) (if ok? "sent" "FAILED")))
     ok?))

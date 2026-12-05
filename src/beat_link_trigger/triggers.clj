@@ -25,6 +25,7 @@
             [beat-link-trigger.autosave :as autosave]
             [beat-link-trigger.tempo-out :as tempo-out]
             [beat-link-trigger.rules-ui :as rules-ui]
+            [beat-link-trigger.session-log :as session-log]
             [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.util :as util]
             [clojure.java.browse]
@@ -106,7 +107,9 @@
 (defn- initial-trigger-prefs
   "Create the values to assign the trigger preferences map."
   []
-  (merge {:global true}
+  ;; Real player number is on unless turned off: CDJ-3000s can refuse track info requests from
+  ;; device 7 and up, which left players without titles or waveforms mid-show.
+  (merge {:global true :send-status? true}
          (select-keys (prefs/get-preferences) [:send-status? :tracks-using-playlists?])))
 
 (defonce ^{:private true
@@ -136,7 +139,7 @@
   can take charge of other players' tempo, and get metadata for CD and
   unanalyzed media."
   []
-  (boolean (:send-status? @trigger-prefs)))
+  (not (false? (:send-status? @trigger-prefs))))
 
 (defn- enabled?
   "Check whether a trigger is enabled."
@@ -1207,7 +1210,7 @@
   (let [m (prefs/get-preferences)]
     (.doClick ^JRadioButtonMenuItem (seesaw/select @trigger-frame [(if (:tracks-using-playlists? m)
                                                                      :#track-position :#track-id)]))
-    (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) (true? (:send-status? m)))
+    (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) (not (false? (:send-status? m))))
     (when-let [exprs (:expressions m)]
       (swap! trigger-prefs assoc :expressions exprs)
       (doseq [[kind expr] (editors/sort-setup-to-front exprs)]
@@ -1416,6 +1419,8 @@
         online-item      (seesaw/checkbox-menu-item :text (online-menu-name) :id :online :selected? (util/online?))
         real-item        (seesaw/checkbox-menu-item :text "Use Real Player Number?" :id :send-status
                                                     :selected? (real-player?))
+        log-item         (seesaw/checkbox-menu-item :text "Record Session Log" :id :session-log
+                                                    :selected? (session-log/recording?))
         launch-item      (seesaw/checkbox-menu-item :text "Open Player Status at Launch"
                                                     :selected? (player-status-on-launch?))
         bg               (seesaw/button-group)
@@ -1434,6 +1439,14 @@
                        (if (= (.getStateChange e) java.awt.event.ItemEvent/SELECTED)
                          (go-online)
                          (go-offline-by-user)))))
+    (seesaw/listen log-item :action
+                   (fn [_]
+                     (let [on? (seesaw/value log-item)]
+                       (future  ; Stopping waits a moment for the last lines.
+                         (session-log/set-recording! on?)
+                         (when (and on? (not (session-log/recording?)))
+                           (seesaw/invoke-later (.setSelected ^JMenuItem log-item false))
+                           (problems/record! "Could not start the session log. See the app log."))))))
     (seesaw/listen launch-item :action
                    (fn [_]
                      (prefs/update-preferences assoc :player-status-on-launch? (seesaw/value launch-item))))
@@ -1461,6 +1474,9 @@
                                                  @open-simulator-item
                                                  @player-status-action launch-item
                                                  @network-activity-action
+                                                 log-item
+                                                 (seesaw/action :handler (fn [_] (session-log/open-folder))
+                                                                :name "Open Session Logs Folder")
                                                  (seesaw/separator)
                                                  (seesaw/action :handler (fn [_] (mtc-window/show-window))
                                                                 :name "MIDI Timecode Output")

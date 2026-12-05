@@ -31,7 +31,22 @@
   (let [res (tempo-out/new-target :resolume "R")]
     (is (empty? (tempo-out/beat-messages res 1)))
     (is (empty? (tempo-out/beat-messages res 2)))
-    (is (empty? (tempo-out/beat-messages (assoc res :resync? false) 1))))
+    (is (empty? (tempo-out/beat-messages (assoc res :resync? true) 1 0)) "old always-on flag is ignored")
+    (is (empty? (tempo-out/beat-messages res 1 0)) "resync is off by default")
+    (let [on (assoc res :resync-on? true)]
+      (is (= 4 (tempo-out/resync-bars on)))
+      (is (= [["/composition/tempocontroller/resync" (int 1)]] (tempo-out/beat-messages on 1 0)))
+      (is (empty? (tempo-out/beat-messages on 1 1)))
+      (is (empty? (tempo-out/beat-messages on 1 3)))
+      (is (= [["/composition/tempocontroller/resync" (int 1)]] (tempo-out/beat-messages on 1 8)))
+      (is (empty? (tempo-out/beat-messages on 2 8)) "only on the downbeat")
+      (is (empty? (tempo-out/beat-messages on 1 nil)) "no bar, no resync")
+      (is (seq (tempo-out/beat-messages (assoc on :resync-bars 1) 1 5)))
+      (is (= 4 (tempo-out/resync-bars (assoc on :resync-bars 0))))))
+  (is (= 0 (tempo-out/bar-from-status 1 1)))
+  (is (= 1 (tempo-out/bar-from-status 5 1)))
+  (is (= 1 (tempo-out/bar-from-status 4 4)) "status lagging one beat behind the downbeat")
+  (is (nil? (tempo-out/bar-from-status -1 1)))
   (let [td (assoc (tempo-out/new-target :osc "TD") :downbeat? true)]
     (is (= [["/blt/beat" (int 1)] ["/blt/downbeat" (int 1)]] (tempo-out/beat-messages td 1)))
     (is (= [["/blt/beat" (int 3)]] (tempo-out/beat-messages td 3))))

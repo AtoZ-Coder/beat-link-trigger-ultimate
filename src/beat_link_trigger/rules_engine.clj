@@ -13,6 +13,7 @@
             [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.rules :as rules]
+            [beat-link-trigger.session-log :as session-log]
             [beat-link-trigger.tempo-out :as tempo-out]
             [taoensso.timbre :as timbre])
   (:import [java.net HttpURLConnection URL]
@@ -72,6 +73,7 @@
 ;;; Sending.
 
 (defn- log! [rule-name what ok?]
+  (session-log/event! "RULE" (str "\"" rule-name "\":") what (if ok? "ok" "FAILED"))
   (swap! rule-log (fn [l] (vec (take-last 50 (conj l {:at (System/currentTimeMillis) :rule rule-name
                                                       :what what :ok? ok?}))))))
 
