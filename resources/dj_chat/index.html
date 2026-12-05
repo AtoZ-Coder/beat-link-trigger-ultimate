@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<title>DJ Chat</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0d10; color: #e6eaf2;
+    font: 18px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; padding: 12px; gap: 12px;
+    padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  button { font: inherit; color: #e6eaf2; background: #1a1f27; border: 1px solid #2a313c;
+    border-radius: 10px; padding: 12px 14px; cursor: pointer; }
+  button:active { background: #252c37; }
+  input { font: inherit; color: #e6eaf2; background: #12161c; border: 1px solid #2a313c;
+    border-radius: 10px; padding: 12px; min-width: 0; }
+  .hidden { display: none !important; }
+  #top { display: flex; align-items: center; gap: 10px; color: #7c86a3; font-size: 15px; }
+  #top .grow { flex: 1; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #ff9b23; }
+  #dot.on { background: #2bd47d; }
+  #card { flex: 0 0 auto; min-height: 34vh; display: flex; flex-direction: column; justify-content: center;
+    background: #14171c; border: 2px solid #232830; border-radius: 16px; padding: 20px; cursor: pointer; }
+  #card.glow { animation: glow 2.5s ease-out 1; }
+  @keyframes glow { from { box-shadow: 0 0 0 4px #2ec4b6, 0 0 40px #2ec4b6; border-color: #2ec4b6; }
+                    to   { box-shadow: 0 0 0 0 transparent; border-color: #232830; } }
+  #card.urgent { border-color: #ff3050; background: #2a0f15; animation: none; }
+  #text { font-size: clamp(28px, 7vw, 56px); font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; }
+  #meta { margin-top: 12px; color: #7c86a3; font-size: 15px; }
+  #history { flex: 1 1 0; min-height: 60px; overflow-y: auto; color: #9aa3af; font-size: 15px; }
+  #history div { padding: 3px 0; overflow-wrap: anywhere; }
+  #history .me { color: #6fa3ff; }
+  #replies { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  @media (max-height: 820px) { body { font-size: 16px; } #card { min-height: 26vh; } #replies button { padding: 8px 10px; } }
+  #send { display: flex; gap: 8px; }
+  #send input { flex: 1; }
+  #join { margin: auto; display: flex; flex-direction: column; gap: 12px; width: min(340px, 100%); text-align: center; }
+  #join input { text-align: center; font-size: 32px; letter-spacing: 8px; }
+  #err { color: #ff3050; min-height: 1.4em; }
+  #hint { color: #ff9b23; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="join" class="hidden">
+  <h2>DJ Chat</h2>
+  <div>Enter the 4-digit room code shown in the app.</div>
+  <input id="code" inputmode="numeric" maxlength="4" autocomplete="off">
+  <button id="go">Join</button>
+  <div id="err"></div>
+</div>
+
+<div id="top" class="hidden">
+  <div id="dot"></div><div id="status" class="grow">Connecting…</div>
+  <button id="pop" class="hidden">Pop out</button>
+</div>
+<div id="card" class="hidden" title="Tap to mark as seen">
+  <div id="text">No messages yet</div>
+  <div id="meta"></div>
+</div>
+<div id="hint" class="hidden">Tap anywhere once to keep this screen awake.</div>
+<div id="history" class="hidden"></div>
+<div id="replies" class="hidden"></div>
+<form id="send" class="hidden">
+  <input id="msg" maxlength="300" placeholder="Message" autocomplete="off">
+  <button>Send</button>
+</form>
+<video id="pipvideo" class="hidden" muted playsinline></video>
+<video id="awake" class="hidden" muted playsinline loop
+  src="data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMsbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAlZ0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAABAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAAAAHObWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABeW1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAATlzdGJsAAAAuXN0c2QAAAAAAAAAAQAAAKlhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAQABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAAL2F2Y0MBQsAK/+EAF2dCwArZBCbARAAAAwAEAAADAAg8SJkgAQAFaMuDyyAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAKcAAACnAAAAAYc3R0cwAAAAAAAAABAAAAAgAAQAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAApIAAAAKAAAAFHN0Y28AAAAAAAAAAQAAA1wAAABidWR0YQAAAFptZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAC1pbHN0AAAAJal0b28AAAAdZGF0YQAAAAEAAAAATGF2ZjYwLjE2LjEwMAAAAAhmcmVlAAACpG1kYXQAAAJwBgX//2zcRem95tlIt5Ys2CDZI+7veDI2NCAtIGNvcmUgMTY0IHIzMTA4IDMxZTE5ZjkgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDIzIC0gaHR0cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MCByZWY9MyBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgxOjB4MTExIG1lPWhleCBzdWJtZT03IHBzeT0xIHBzeV9yZD0xLjAwOjAuMDAgbWl4ZWRfcmVmPTEgbWVfcmFuZ2U9MTYgY2hyb21hX21lPTEgdHJlbGxpcz0xIDh4OGRjdD0wIGNxbT0wIGRlYWR6b25lPTIxLDExIGZhc3RfcHNraXA9MSBjaHJvbWFfcXBfb2Zmc2V0PS0yIHRocmVhZHM9MiBsb29rYWhlYWRfdGhyZWFkcz0xIHNsaWNlZF90aHJlYWRzPTAgbnI9MCBkZWNpbWF0ZT0xIGludGVybGFjZWQ9MCBibHVyYXlfY29tcGF0PTAgY29uc3RyYWluZWRfaW50cmE9MCBiZnJhbWVzPTAgd2VpZ2h0cD0wIGtleWludD0yNTAga2V5aW50X21pbj0xIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9NDAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAAGmWIhAW///8PRQABT38nJyddddddddddddeAAAAABkGaOAr4Rg=="></video>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let room = new URLSearchParams(location.search).get("room") || localStorage.getItem("djchat-room");
+let ws = null, retry = 0, latest = null, connected = false;
+
+function time(ms) { return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+function show(ids, on) { ids.forEach((id) => $(id).classList.toggle("hidden", !on)); }
+function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+function showJoin(err) {
+  show(["top", "card", "history", "replies", "send", "hint"], false);
+  show(["join"], true);
+  $("err").textContent = err || "";
+}
+
+function connect() {
+  if (!room) return showJoin();
+  show(["join"], false);
+  show(["top", "card", "history", "replies", "send"], true);
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?room=" + encodeURIComponent(room));
+  let bad = false;
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "badroom") { bad = true; localStorage.removeItem("djchat-room"); room = null; return showJoin("Wrong room code."); }
+    if (m.t === "hello") {
+      retry = 0; connected = true; status();
+      localStorage.setItem("djchat-room", room);
+      $("history").textContent = "";
+      latest = null;
+      $("text").textContent = "No messages yet"; $("meta").textContent = ""; $("card").classList.remove("urgent");
+      m.messages.forEach((x) => add(x, false));
+      setReplies(m.replies);
+      if (latest) send({ t: "got" });
+    }
+    if (m.t === "msg") { add(m, true); if (m.from === "op") send({ t: "got" }); }
+    if (m.t === "replies") setReplies(m.replies);
+  };
+  ws.onclose = () => {
+    connected = false; status();
+    if (bad) return;
+    retry = Math.min(retry + 1, 5);
+    setTimeout(() => { if (!connected && room && (!ws || ws.readyState === 3)) connect(); }, retry * 1000);
+  };
+}
+
+function status() {
+  $("dot").classList.toggle("on", connected);
+  $("status").textContent = connected ? "Connected · room " + room : "Reconnecting…";
+  drawPip();
+}
+
+function add(m, live) {
+  const line = document.createElement("div");
+  line.textContent = time(m.at) + "  " + (m.from === "op" ? "Operator: " : "You: ") + m.text;
+  if (m.from !== "op") line.className = "me";
+  $("history").appendChild(line);
+  while ($("history").childNodes.length > 50) $("history").removeChild($("history").firstChild);
+  $("history").scrollTop = $("history").scrollHeight;
+  if (m.from !== "op") return;
+  latest = m;
+  $("text").textContent = m.text;
+  $("meta").textContent = time(m.at) + (m.seen ? " · seen ✓" : " · tap to mark seen");
+  const card = $("card");
+  card.classList.remove("glow");
+  card.classList.toggle("urgent", !!m.urgent);
+  if (live && !m.urgent) { void card.offsetWidth; card.classList.add("glow"); }
+  if (live && m.urgent && navigator.vibrate) navigator.vibrate(200);
+  drawPip();
+}
+
+function seen() {
+  if (!latest) return;
+  send({ t: "seen" });
+  $("meta").textContent = time(latest.at) + " · seen ✓";
+}
+
+function setReplies(list) {
+  const box = $("replies");
+  box.textContent = "";
+  (list || []).forEach((r) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = r;
+    b.onclick = () => { send({ t: "send", text: r }); if (latest) $("meta").textContent = time(latest.at) + " · seen ✓"; };
+    box.appendChild(b);
+  });
+}
+
+$("card").onclick = seen;
+$("send").onsubmit = (e) => {
+  e.preventDefault();
+  const v = $("msg").value.trim();
+  if (!v || !connected) return;
+  send({ t: "send", text: v });
+  $("msg").value = "";
+  if (latest) $("meta").textContent = time(latest.at) + " · seen ✓";
+};
+$("go").onclick = () => { const v = $("code").value.trim(); if (/^\d{4}$/.test(v)) { room = v; connect(); } else $("err").textContent = "Four digits, please."; };
+$("code").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
+
+// Keep the screen awake. The Wake Lock API needs HTTPS, so on this plain local
+// address a silent looping video does the job; both need one tap first.
+let awake = false, lock = null;
+async function keepAwake() {
+  try {
+    if ("wakeLock" in navigator) { lock = await navigator.wakeLock.request("screen"); awake = true; }
+  } catch (e) {}
+  if (!awake) { try { await $("awake").play(); awake = true; } catch (e) {} }
+  $("hint").classList.toggle("hidden", awake || !touch);
+}
+const touch = matchMedia("(pointer: coarse)").matches;
+if (touch) $("hint").classList.remove("hidden");
+document.addEventListener("pointerdown", () => { if (!awake) keepAwake(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (awake) { awake = false; keepAwake(); }  // The browser drops the wake lock while hidden.
+  if (!connected && room && (!ws || ws.readyState === 3)) { retry = 0; connect(); }
+});
+
+// Pop out: an always-on-top Picture-in-Picture window that shows the latest
+// message. It is drawn on a canvas and played as a video, which works over plain
+// HTTP in Chrome, Edge and Safari. It is read only; reply in this tab.
+const canvas = document.createElement("canvas");
+canvas.width = 640; canvas.height = 360;
+const pipVideo = $("pipvideo");
+function drawPip() {
+  const g = canvas.getContext("2d"), m = latest;
+  g.fillStyle = m && m.urgent ? "#2a0f15" : "#0b0d10";
+  g.fillRect(0, 0, 640, 360);
+  if (m && m.urgent) { g.strokeStyle = "#ff3050"; g.lineWidth = 12; g.strokeRect(6, 6, 628, 348); }
+  g.fillStyle = connected ? "#7c86a3" : "#ff9b23";
+  g.font = "24px sans-serif";
+  g.fillText(connected ? (m ? "Operator · " + time(m.at) : "Operator · no messages yet") : "Reconnecting…", 28, 48);
+  if (!m) return;
+  g.fillStyle = "#e6eaf2";
+  let size = 64, lines;
+  for (; size >= 28; size -= 6) {  // Biggest text that fits.
+    g.font = "600 " + size + "px sans-serif";
+    lines = wrap(g, m.text, 584);
+    if (lines.length * size * 1.15 <= 260) break;
+  }
+  lines.slice(0, Math.floor(260 / (size * 1.15))).forEach((l, i) => g.fillText(l, 28, 90 + size + i * size * 1.15));
+}
+function wrap(g, text, width) {
+  const out = []; let line = "";
+  text.split(/\s+/).forEach((w) => {
+    const t = line ? line + " " + w : w;
+    if (g.measureText(t).width > width && line) { out.push(line); line = w; } else line = t;
+  });
+  if (line) out.push(line);
+  return out;
+}
+if (document.pictureInPictureEnabled && canvas.captureStream) {
+  $("pop").classList.remove("hidden");
+  $("pop").onclick = async () => {
+    try {
+      if (document.pictureInPictureElement) return document.exitPictureInPicture();
+      drawPip();
+      if (!pipVideo.srcObject) pipVideo.srcObject = canvas.captureStream();
+      await pipVideo.play();
+      await pipVideo.requestPictureInPicture();
+    } catch (e) { $("status").textContent = "Pop out did not open: " + e.message; }
+  };
+  setInterval(drawPip, 1000);  // Keeps frames coming so the window never looks frozen.
+}
+
+connect();
+</script>
+</body>
+</html>

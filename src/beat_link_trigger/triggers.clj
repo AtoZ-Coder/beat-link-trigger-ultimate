@@ -11,6 +11,7 @@
             [beat-link-trigger.logs :as logs]
             [beat-link-trigger.osc-out :as osc-out]
             [beat-link-trigger.menus :as menus]
+            [beat-link-trigger.dj-chat-window :as dj-chat-window]
             [beat-link-trigger.mixer-window :as mixer-window]
             [beat-link-trigger.mtc-window :as mtc-window]
             [beat-link-trigger.tempo-out-window :as tempo-out-window]
@@ -1483,7 +1484,9 @@
                                                  (seesaw/action :handler (fn [_] (tempo-out-window/show-window))
                                                                 :name "Tempo Out")
                                                  (seesaw/action :handler (fn [_] (mixer-window/show-window))
-                                                                :name "Mixer")]
+                                                                :name "Mixer")
+                                                 (seesaw/action :handler (fn [_] (dj-chat-window/show-window))
+                                                                :name "DJ Chat")]
                                          :id :network-menu)
                             (ui-scale/build-view-menu)
                             (menus/build-help-menu)])))
