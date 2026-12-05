@@ -9,7 +9,9 @@
 -- Messages sent (all integers):
 --   /djm/cc     channel(1-16) controller(0-127) value(0-127)
 --   /djm/note   channel(1-16) note(0-127) velocity(0-127)   (note off = velocity 0)
---   /djm/status "ok" or "no-device", device name            (once a second)
+--   /djm/status "ok" or "no-device", device name, "clock" or "" (once a second)
+--               The third value says MIDI clock arrived in the last 2 s:
+--               the A9 sends only clock until MIDI ON/OFF is pressed.
 --
 -- Usage: djm-osc-bridge.lua TARGETS [PORT] [-v]
 --   TARGETS  "auto" sends to the broadcast address of the router's LAN
@@ -110,6 +112,7 @@ end
 -- sensing) and system exclusive messages are skipped.
 
 local status, data, expected = nil, {}, 0
+local clock_seen = false   -- set when an F8 clock byte arrives, cleared after each heartbeat
 local in_sysex = false
 
 local function data_length(s)
@@ -133,7 +136,8 @@ local function handle_message(s, d1, d2)
 end
 
 local function feed(byte)
-  if byte >= 0xF8 then return end                    -- real-time: ignore, keep state
+  if byte == 0xF8 then clock_seen = true return end  -- clock: only noted for the heartbeat
+  if byte >= 0xF8 then return end                    -- other real-time: ignore, keep state
   if byte == 0xF0 then in_sysex = true return end
   if byte == 0xF7 then in_sysex = false return end
   if byte >= 0x80 then
@@ -186,7 +190,8 @@ while true do
 
   if t - last_heartbeat >= 1000 then
     last_heartbeat = t
-    send(osc_message("/djm/status", "ss", fd and "ok" or "no-device", device or ""))
+    send(osc_message("/djm/status", "sss", fd and "ok" or "no-device", device or "", clock_seen and "clock" or ""))
+    clock_seen = false
   end
 
   if fd then
