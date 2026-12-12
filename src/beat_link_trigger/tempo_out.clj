@@ -218,8 +218,15 @@
   (when (:enabled? @config)
     (filter :enabled? (:targets @config))))
 
+(defonce ^{:private true :doc "Target id to the last `[what ok?]` written to the session log."}
+  last-logged
+  (atom {}))
+
 (defn- record! [id ok? what]
-  (when (session-log/recording?)
+  ;; Keep-alives and per-beat sends repeat the same tempo many times a second: log only what changed.
+  (when (and (session-log/recording?)
+             (not (re-find #"^Beat \d$" what))
+             (not= [what ok?] (get-in (swap-vals! last-logged assoc id [what ok?]) [0 id])))
     (session-log/event! "TEMPO" (str (or (:name (first (filter #(= id (:id %)) (:targets @config)))) id) ":")
                         what (if ok? "ok" "FAILED")))
   (swap! status assoc-in [:sent id] {:at (System/currentTimeMillis) :ok? ok? :what what}))
@@ -290,15 +297,20 @@
 (defn- source-matches?
   "Does this packet come from the player we should follow? In master
   mode, a beat from a new master switches to it; status packets only
-  switch when we have no source yet or ours has stopped."
+  switch when we have no source yet or ours has stopped. While ours is
+  stopped, a playing player takes over even if it is not master: a
+  stopped CDJ keeps the master flag, and following it froze the tempo."
   [^DeviceUpdate update beat?]
   (let [source (:source @config)
         n      (.getDeviceNumber update)]
     (if (= source :master)
-      (let [current (:player @status)]
+      (let [current  (:player @status)
+            stopped? (not (:playing? @status))]
         (or (= n current)
             (and (sim-feed/master? update)
-                 (or beat? (nil? current) (not (:playing? @status))))))
+                 (or beat? (nil? current) stopped?))
+            (and stopped? current
+                 (or beat? (and (instance? CdjStatus update) (.isPlaying ^CdjStatus update))))))
       (= n source))))
 
 (defn- usable-tempo?

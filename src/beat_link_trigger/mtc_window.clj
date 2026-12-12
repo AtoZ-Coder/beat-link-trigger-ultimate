@@ -5,6 +5,7 @@
   preferences and restored at startup."
   (:require [beat-link-trigger.ui-scale :as ui-scale]
             [beat-link-trigger.mtc :as mtc]
+            [beat-link-trigger.mtc-codec :as codec]
             [beat-link-trigger.palette :as palette]
             [beat-link-trigger.prefs :as prefs]
             [beat-link-trigger.util :as util]
@@ -59,10 +60,6 @@
       (catch Throwable t
         (timbre/error t "Problem restoring MIDI timecode settings")))))
 
-(defn- format-timecode
-  [{:keys [hours minutes seconds frames]}]
-  (format "%02d:%02d:%02d:%02d" hours minutes seconds frames))
-
 (defn- create-window
   []
   (let [cfg        @mtc/config
@@ -111,7 +108,7 @@
                                            (nil? (:receiver @mtc/config)) ["MIDI output not available." palette/red]
                                            (nil? source) ["Waiting for a playing player." palette/amber]
                                            :else [(str "Player " source "  "
-                                                       (if timecode (format-timecode timecode) ""))
+                                                       (if timecode (codec/format-timecode timecode) ""))
                                                   palette/green])]
                                      (seesaw/config! status :text text :foreground color))
                                    nil)

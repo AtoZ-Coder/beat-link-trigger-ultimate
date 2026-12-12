@@ -344,11 +344,13 @@
                                            (let [l @engine/rule-log]
                                              (when-not (identical? l @shown)
                                                (reset! shown l)
-                                               (seesaw/text! area (str/join "\n"
+                                               (seesaw/text! area (if (empty? l)
+                                                                    "Rule log: nothing sent by rules yet. The last 50 rule messages show here."
+                                                                    (str/join "\n"
                                                                             (for [{:keys [at rule what ok?]} (rseq l)]
                                                                               (str (.format fmt (Date. (long at))) "  "
                                                                                    (if ok? "sent  " "FAILED") "  "
-                                                                                   rule ": " what))))))
+                                                                                   rule ": " what)))))))
                                            nil)
                                          :delay 500)
                            (util/set-window-icon! f)

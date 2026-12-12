@@ -298,15 +298,20 @@
   estimated audible level."
   []
   (let [{:keys [mixer]} @state
-        crossfader      (get-in mixer [:global :crossfader])]
+        crossfader      (get-in mixer [:global :crossfader])
+        network         (network-mixer)]
     {:availability (availability)
-     :network      (network-mixer)
+     :network      network
      :global       (:global mixer)
      :channels     (into (sorted-map)
                          (for [ch codec/channels]
                            (let [controls (get-in mixer [:channels ch] {})
-                                 air      (on-air ch)]
+                                 flag     (on-air ch)
+                                 ;; Players report on-air false when no mixer on the network sets the flag,
+                                 ;; so only trust it while the mixer sends status packets.
+                                 air      (when network flag)]
                              [ch (assoc controls
+                                        :player? (some? flag)
                                         :on-air air
                                         :audible (codec/audible-level controls crossfader air))])))}))
 

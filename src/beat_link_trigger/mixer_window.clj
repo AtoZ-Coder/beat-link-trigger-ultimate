@@ -59,7 +59,7 @@
   (.drawString g s (int x) (int y)))
 
 (defn- draw-strip
-  [^Graphics2D g ch {:keys [fader on-air audible assign] :as controls} x y w h live?]
+  [^Graphics2D g ch {:keys [fader on-air player? audible assign] :as controls} x y w h live?]
   (let [pad     (* w 0.08)
         inner-x (+ x pad)
         inner-w (- w (* 2 pad))
@@ -77,7 +77,7 @@
         true  (do (fill-round g palette/green bx by bw bh) (centered "ON AIR" Color/BLACK))
         false (do (draw-round g palette/outline bx by bw bh) (centered "OFF" palette/muted))
         (do (.setFont g (Font. Font/SANS_SERIF Font/PLAIN (max 10 (int (* font-h 0.75)))))
-            (centered "no player" palette/muted))))
+            (centered (if player? "no link" "no player") palette/muted))))
     (.setFont g (Font. Font/SANS_SERIF Font/PLAIN (max 10 (int (* font-h 0.75)))))
     (if-not live?
       ;; No MIDI: only the on-air state, as one wide bar.

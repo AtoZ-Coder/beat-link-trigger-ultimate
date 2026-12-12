@@ -115,8 +115,8 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
         super.addNotify();
         if (frameTimer == null) {
             frameTimer = new Timer(FRAME_INTERVAL_MS, e -> {
-                if (isShowing() && getAutoScroll() && anyPlaying()) {
-                    repaint();
+                if (framesDriven()) {
+                    super.repaint();
                 }
             });
             frameTimer.setCoalesce(true);
@@ -130,6 +130,24 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
             frameTimer.stop();
         }
         super.removeNotify();
+    }
+
+    /**
+     * Whether our frame timer is drawing every frame, because the waveform is on screen and scrolling.
+     */
+    private boolean framesDriven() {
+        return frameTimer != null && frameTimer.isRunning() && isShowing() && getAutoScroll() && anyPlaying();
+    }
+
+    /**
+     * While the frame timer draws every frame, skip the other repaint requests (beat-link's own 30 fps animation
+     * thread and status updates). Two clocks asking for frames made them arrive unevenly, which looked like jitter.
+     */
+    @Override
+    public void repaint() {
+        if (!framesDriven()) {
+            super.repaint();
+        }
     }
 
     private boolean anyPlaying() {
@@ -322,6 +340,16 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
         return x * scale;
     }
 
+    /**
+     * The inverse of {@link #segmentForX}.
+     */
+    private double xForSegment(double segment, int scale, boolean autoScroll, double playHalfFrame) {
+        if (autoScroll) {
+            return (segment - playHalfFrame) / scale + getWidth() / 2.0;
+        }
+        return segment / scale;
+    }
+
     @Override
     protected void paintComponent(Graphics g) {
         if (fallback.get()) {
@@ -480,9 +508,13 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
                            int axis, int maxHeight) {
         final double step = 1.0 / WaveformPaint.deviceScale(g);
         final double unit = maxHeight / 31.0;  // The waveform data uses 31 as full height.
-        // Start a little outside the dirty area so the smoothed outline joins up seamlessly with its neighbours.
-        final double left = Math.floor(clip.x) - 2;
-        final int n = (int) Math.ceil((clip.width + 4) / step);
+        // Sample the waveform in fixed buckets of the track, not of the screen, then draw them wherever they fall.
+        // Screen-aligned buckets catch different peaks each frame as the waveform scrolls by fractions of a pixel,
+        // which made the outline shimmer. Start a little outside the dirty area so the outline joins up seamlessly.
+        final double bucket = scale * step;  // Segments per device pixel.
+        final double firstBucket = Math.floor(segmentForX(Math.floor(clip.x) - 2, scale, autoScroll, playHalfFrame) / bucket);
+        final double left = xForSegment(firstBucket * bucket, scale, autoScroll, playHalfFrame);
+        final int n = (int) Math.ceil((clip.width + 5) / step);
         final int frames = s.height.length;
         final boolean threeBand = s.style == WaveformStyle.THREE_BAND;
         final float[] low = new float[n];
@@ -491,9 +523,8 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
         final Color[] colors = threeBand ? null : new Color[n];
 
         for (int i = 0; i < n; i++) {
-            final double x = left + i * step;
-            final double start = segmentForX(x, scale, autoScroll, playHalfFrame);
-            final double end = segmentForX(x + step, scale, autoScroll, playHalfFrame);
+            final double start = (firstBucket + i) * bucket;
+            final double end = start + bucket;
             if (end <= 0 || start >= frames) {
                 continue;
             }

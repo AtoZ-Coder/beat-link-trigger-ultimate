@@ -359,8 +359,9 @@
                               (when-let [chosen (seq (seesaw/selection address-list {:multi? true}))]
                                 (save-manual-addresses! (remove (set chosen) (manual-addresses)))
                                 (refresh-list!)))
+        ;; The start of the last line, not the end of the text, so a long last line does not scroll the view right.
         scroll-to-end!      #(when (seesaw/value follow)
-                               (.setCaretPosition log-area (.getLength (.getDocument log-area))))
+                               (.setCaretPosition log-area (.getLineStartOffset log-area (dec (.getLineCount log-area)))))
         reload-log!         (fn []
                               (seesaw/text! log-area (visible-text (seesaw/value network-only)))
                               (scroll-to-end!))

@@ -11,6 +11,11 @@
    25 1
    30 3})
 
+(defn format-timecode
+  "Writes a timecode map as HH:MM:SS:FF."
+  [{:keys [hours minutes seconds frames]}]
+  (format "%02d:%02d:%02d:%02d" hours minutes seconds frames))
+
 (defn ms->timecode
   "Converts a time in milliseconds to a timecode map with `:hours`,
   `:minutes`, `:seconds` and `:frames` at `fps` frames per second.

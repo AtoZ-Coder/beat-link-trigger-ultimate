@@ -15,6 +15,7 @@
   it can be tested without MIDI hardware or players."
   (:require [beat-link-trigger.mtc-codec :as codec :refer [frame-rates initial-state step active-player]]
             [beat-link-trigger.problems :as problems]
+            [beat-link-trigger.session-log :as session-log]
             [beat-link-trigger.util :as util]
             [overtone.midi :as midi]
             [taoensso.timbre :as timbre])
@@ -119,6 +120,7 @@
               period-ns    (long (/ 1e9 (* 4 fps)))
               new-source   (try (source-player cfg) (catch Throwable t (timbre/error t "MTC source problem") nil))
               state        (if (= new-source source) state initial-state)  ; Relocate when the source changes.
+              prev         state
               [state msgs] (try
                              (step state (observe new-source) fps (or offset-ms 0))
                              (catch Throwable t
@@ -132,6 +134,12 @@
               (catch Throwable t
                 (when (compare-and-set! send-failing? false true)
                   (timbre/error t "Problem sending MTC, will keep trying quietly.")))))
+          (when (not= new-source source)
+            (session-log/event! "MTC" (if new-source (str "following player " new-source) "no player to follow")))
+          (when (and (:playing? state) (some #(= 0xf0 (first %)) msgs))
+            (session-log/event! "MTC" (str "player " new-source " playing from " (codec/format-timecode (:last-full state)))))
+          (when (and (:playing? prev) (not (:playing? state)) (:last-full state))
+            (session-log/event! "MTC" (str "player " new-source " stopped at " (codec/format-timecode (:last-full state)))))
           (when (seq msgs)
             (reset! status {:source new-source :timecode (or (:latched state) (:last-full state))}))
           (when (and (nil? new-source) (some? source))

@@ -2,8 +2,9 @@
   "Records a session log while turned on (Network menu, Record Session
   Log): every app log line, players coming and going, each player's
   state changes (track, play, on air, master, sync, tempo), track info
-  arriving or failing, OSC sent, Tempo Out sends, rule firings, and a
-  health line every 15 seconds. Each recording is one plain text file
+  arriving or failing, OSC sent, Tempo Out tempo changes, MIDI timecode
+  starts, jumps and stops, rule firings, and a health line every 15
+  seconds with beats heard per player. Each recording is one plain text file
   in Documents/BLT Ultimate Logs, ready to send for bug review.
 
   Writing happens on its own thread through a bounded queue, so
@@ -22,9 +23,10 @@
            [java.time.format DateTimeFormatter]
            [java.util.concurrent ArrayBlockingQueue TimeUnit]
            [java.util.concurrent.atomic AtomicLong]
-           [org.deepsymmetry.beatlink CdjStatus DeviceAnnouncement DeviceAnnouncementListener DeviceFinder
-            DeviceUpdateListener VirtualCdj]
-           [org.deepsymmetry.beatlink.data MetadataFinder TrackMetadata TrackMetadataListener]))
+           [org.deepsymmetry.beatlink Beat BeatFinder BeatListener CdjStatus DeviceAnnouncement
+            DeviceAnnouncementListener DeviceFinder DeviceUpdateListener VirtualCdj]
+           [org.deepsymmetry.beatlink.data BeatGridFinder MetadataFinder TrackMetadata TrackMetadataListener
+            WaveformFinder]))
 
 (def ^:private max-bytes
   "A recording stops growing at this size."
@@ -84,6 +86,10 @@
 
 (declare health-line)
 
+(defonce ^{:private true :doc "Beats heard per player since the last health line, to spot missed beats."}
+  beat-counts
+  (atom {}))
+
 (defonce ^{:private true :doc "The writer thread, started once."}
   writer-thread
   (delay
@@ -99,7 +105,8 @@
                      (reset! last-health (System/currentTimeMillis))
                      (let [n (.getAndSet dropped 0)]
                        (when (pos? n) (write-line! (str "--- " n " lines dropped, too many at once"))))
-                     (write-line! (str (.format line-time (java.time.Instant/now)) " HEALTH " (health-line))))
+                     (write-line! (str (.format line-time (java.time.Instant/now)) " HEALTH " (health-line)))
+                     (reset! beat-counts {}))
                    ;; Flush whenever we catch up, so the file is complete even if the app is killed.
                    (when (.isEmpty queue)
                      (when-let [^Writer w (:writer @current)] (.flush w)))
@@ -149,6 +156,9 @@
     (.addUpdateListener (VirtualCdj/getInstance)
                         (reify DeviceUpdateListener
                           (received [_ u] (try (on-status u) (catch Throwable _)))))
+    (.addBeatListener (BeatFinder/getInstance)
+                      (reify BeatListener
+                        (newBeat [_ b] (swap! beat-counts update (.getDeviceNumber ^Beat b) (fnil inc 0)))))
     (.addDeviceAnnouncementListener (DeviceFinder/getInstance)
                                     (reify DeviceAnnouncementListener
                                       (deviceFound [_ a] (event! "NET" "Found" (describe-announcement a)))
@@ -192,8 +202,13 @@
                                                         (filter #(instance? CdjStatus %) (.getLatestStatus vcdj)))
                                   :let [n (.getDeviceNumber s)]]
                               (str n "=" (cond (not (pos? (.getRekordboxId s))) "empty"
-                                               (.getLatestMetadataFor mf (int n)) "ok"
-                                               :else "NO-INFO"))))))))
+                                               (nil? (.getLatestMetadataFor mf (int n))) "NO-INFO"
+                                               (nil? (.getLatestDetailFor (WaveformFinder/getInstance) (int n))) "NO-WAVE"
+                                               (nil? (.getLatestBeatGridFor (BeatGridFinder/getInstance) (int n))) "NO-GRID"
+                                               :else "ok"))))
+                  ", beats since last health "
+                  (let [counts @beat-counts]
+                    (if (seq counts) (str/join " " (for [[n c] (sort counts)] (str n "=" c))) "none"))))))
     (catch Throwable t (str "unavailable: " t))))
 
 (defn- header []
