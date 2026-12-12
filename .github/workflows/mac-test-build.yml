@@ -18,7 +18,7 @@ concurrency:
 
 env:
   app_name: Beat Link Trigger Ultimate
-  # The installed app's macOS version is 8.1.<run number>, so each build
+  # The installed app's macOS version is 8.<yymmdd>.<hhmm> (UTC build time), so each build
   # counts as an upgrade for macOS Installer.
   app_version: 8.1.0
   app_identifier: org.atozcoder.beat-link-trigger-ultimate
@@ -134,7 +134,9 @@ jobs:
 
     - name: Build unsigned .pkg with jpackage
       run: |
-        version="${app_version%.*}.${GITHUB_RUN_NUMBER}"
+        # Time-based, so every build is newer than any installed one. macOS Installer silently skips an
+        # older version: 8.1.<run number> lost to an earlier 8.1.2439 build and nothing got installed.
+        version="8.$(date -u +%y%m%d).$(date -u +%H%M)"
         # Build the app first so we can adjust its Info.plist before packaging.
         jpackage --type app-image --name "$app_name" --input Input --main-jar beat-link-trigger.jar \
                  --add-modules "$java_modules" --java-options "-XX:+UseZGC" \

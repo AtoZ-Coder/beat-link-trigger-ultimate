@@ -226,7 +226,7 @@ final class WaveformPaint {
         // Blue lows, green mids, white highs: clearly unlike the all-blue style, and still no red.
         float r = 10 * bass + 40 * mid + 255 * hh;
         float g = 70 * bass + 230 * mid + 255 * hh;
-        float b = 255 * bass + 80 * mid + 255 * hh;
+        float b = 255 * bass + 30 * mid + 255 * hh;
         final float max = Math.max(r, Math.max(g, b));
         final float fit = (max > 255) ? 255 / max : 1;
         final float lift = 0.55f + 0.45f * Math.max(bass, Math.max(mid, high));

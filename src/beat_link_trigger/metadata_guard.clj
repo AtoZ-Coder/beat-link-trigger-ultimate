@@ -17,12 +17,14 @@
 
   When the title arrives but the waveform or beat grid does not (after
   a player drops off and comes back, or when the chosen waveform style
-  is missing from the USB export):
+  is missing from the USB export), or the waveform shows in another
+  style than the chosen one:
 
-  * after 4 seconds: hands the track to the finders again, as if it
-    had just loaded.
-  * after 8 seconds: loads the waveform in the next style down
-    (3-Band, then RGB, then Blue) for just that track.
+  * after 2 seconds: if something is missing, hands the track to the
+    finders again, as if it had just loaded.
+  * after 4 seconds: loads the waveform itself from the USB export, in
+    the chosen style or the next one down (3-Band, then RGB, then
+    Blue), for just that track.
 
   Also restarts the track info finders if they stopped while online.
   Beat Link itself retries a failed request on every status packet, so
@@ -175,10 +177,21 @@
   (.invoke (private-method MetadataFinder "deliverTrackMetadataUpdate" Integer/TYPE TrackMetadata)
            (MetadataFinder/getInstance) (object-array [(int n) md])))
 
-(def ^:private fallback-styles
-  "The styles to try, in order, when the chosen one cannot be loaded."
+(def ^:private loadable-styles
+  "For each chosen style, the styles we can load ourselves from the
+  analysis tags, best first. Beat Link has no per-track fallback, and
+  when a player's database server sends no usable color tag it falls
+  back to Blue on its own, so a style change could seem to do nothing."
   {WaveformFinder$WaveformStyle/THREE_BAND [WaveformFinder$WaveformStyle/RGB WaveformFinder$WaveformStyle/BLUE]
-   WaveformFinder$WaveformStyle/RGB        [WaveformFinder$WaveformStyle/BLUE]})
+   WaveformFinder$WaveformStyle/RGB        [WaveformFinder$WaveformStyle/RGB WaveformFinder$WaveformStyle/BLUE]
+   WaveformFinder$WaveformStyle/BLUE       [WaveformFinder$WaveformStyle/BLUE]})
+
+(defn- needs-load?
+  "True when a waveform part is missing, or shown in a style other than
+  the chosen one (or the best we can load instead)."
+  [style preferred]
+  (or (nil? style)
+      (and (not= style preferred) (not= style (first (get loadable-styles preferred))))))
 
 (defn- tag [^DataReference ref ext type]
   (try (.requestAnalysisTagFrom (AnalysisTagFinder/getInstance) ref ext type)
@@ -196,24 +209,28 @@
       (WaveformPreview. ref (ByteBuffer/wrap (.data ^RekordboxAnlz$WavePreviewTag (.body t))) style))))
 
 (defn- install-fallback!
-  "Loads player `n`'s missing waveform parts in the first fallback style
-  that the USB export has, and gives them to the waveform finder as if
-  it had found them, so every view and the remaining time use them."
-  [n ^TrackMetadata md need-detail? need-preview?]
-  (let [wf     (WaveformFinder/getInstance)
-        ref    (.trackReference md)
-        update (.newInstance (doto (.getDeclaredConstructor TrackMetadataUpdate (into-array Class [Integer/TYPE TrackMetadata]))
-                               (.setAccessible true))
-                             (object-array [(int n) md]))]
-    (doseq [[need? kind load! cls]
-            [[need-detail? "updateDetail" load-detail WaveformDetail]
-             [need-preview? "updatePreview" load-preview WaveformPreview]]
-            :when need?]
+  "Loads player `n`'s waveform parts that need it in the best style the
+  USB export has, and gives them to the waveform finder as if it had
+  found them, so every view and the remaining time use them. `detail`
+  and `preview` are the styles shown now (nil when missing), or false
+  when that part is fine."
+  [n ^TrackMetadata md detail preview]
+  (let [wf        (WaveformFinder/getInstance)
+        preferred (.getPreferredStyle wf)
+        ref       (.trackReference md)
+        update    (.newInstance (doto (.getDeclaredConstructor TrackMetadataUpdate (into-array Class [Integer/TYPE TrackMetadata]))
+                                  (.setAccessible true))
+                                (object-array [(int n) md]))]
+    (doseq [[current kind load! cls]
+            [[detail "updateDetail" load-detail WaveformDetail]
+             [preview "updatePreview" load-preview WaveformPreview]]
+            :when (not (false? current))]
       (when-let [[style found] (first (keep (fn [style] (when-let [w (load! ref style)] [style w]))
-                                            (get fallback-styles (.getPreferredStyle wf))))]
-        (.invoke (private-method WaveformFinder kind TrackMetadataUpdate cls) wf (object-array [update found]))
-        (log! (str "Player " n ": the " (.getPreferredStyle wf) " waveform is not in the USB export, showing "
-                   style " for this track."))))))
+                                            (get loadable-styles preferred)))]
+        (when (not= style current)
+          (.invoke (private-method WaveformFinder kind TrackMetadataUpdate cls) wf (object-array [update found]))
+          (log! (str "Player " n ": loaded the " style " waveform " (if (= style preferred) "directly" (str "(no " preferred " in the USB export)"))
+                     (when current (str ", was showing " current)) ".")))))))
 
 (defn- check-parts!
   "Watches that the waveform and beat grid follow the title, see the
@@ -227,26 +244,33 @@
                             :let [n     (.getDeviceNumber s)
                                   track (track-key s)
                                   md    (.getLatestMetadataFor mf (int n))
-                                  need-detail?  (and (.isRunning wf) (.isFindingDetails wf) (nil? (.getLatestDetailFor wf (int n))))
-                                  need-preview? (and (.isRunning wf) (nil? (.getLatestPreviewFor wf (int n))))
-                                  need-grid?    (and (.isRunning bg) (nil? (.getLatestBeatGridFor bg (int n))))]
-                            :when (and track md (has-info? mf n track) (or need-detail? need-preview? need-grid?))]
-                        [n {:track track :md md :detail? need-detail? :preview? need-preview?}]))]
+                                  preferred     (.getPreferredStyle wf)
+                                  detail        (some-> (.getLatestDetailFor wf (int n)) .style)
+                                  preview       (some-> (.getLatestPreviewFor wf (int n)) .style)
+                                  need-detail?  (and (.isRunning wf) (.isFindingDetails wf) (needs-load? detail preferred))
+                                  need-preview? (and (.isRunning wf) (needs-load? preview preferred))
+                                  missing?      (or (and need-detail? (nil? detail)) (and need-preview? (nil? preview))
+                                                    (and (.isRunning bg) (nil? (.getLatestBeatGridFor bg (int n)))))]
+                            :when (and track md (has-info? mf n track) (or need-detail? need-preview? missing?))]
+                        [n {:track track :md md :missing? missing?
+                            :detail (when need-detail? detail) :preview (when need-preview? preview)
+                            :need-detail? need-detail? :need-preview? need-preview?}]))]
     (reset! parts-waiting
             (into {}
-                  (for [[n {:keys [track md detail? preview?]}] missing
+                  (for [[n {:keys [track md missing? detail preview need-detail? need-preview?]}] missing
                         :let [old   (get @parts-waiting n)
                               entry (if (= track (:track old)) old {:track track :since now :stage 0})
                               age   (- now (:since entry))]]
                     [n (cond
-                         (and (= 0 (:stage entry)) (>= age 4000))
-                         (do (log! (str "Player " n ": title is in but waveform or beat grid is missing, asking again."))
-                             (try (redeliver! n md) (catch Throwable t (timbre/warn t "Could not hand the track over again")))
+                         (and (= 0 (:stage entry)) (>= age 2000))
+                         (do (when missing?  ; A part shown in the wrong style is not worth asking the player again.
+                               (log! (str "Player " n ": title is in but waveform or beat grid is missing, asking again."))
+                               (try (redeliver! n md) (catch Throwable t (timbre/warn t "Could not hand the track over again"))))
                              (assoc entry :stage 1))
 
-                         (and (= 1 (:stage entry)) (>= age 8000))
-                         (do (when (or detail? preview?)
-                               (try (install-fallback! n md detail? preview?)
+                         (and (= 1 (:stage entry)) (>= age 4000))
+                         (do (when (or need-detail? need-preview?)
+                               (try (install-fallback! n md (if need-detail? detail false) (if need-preview? preview false))
                                     (catch Throwable t (timbre/warn t "Could not load a fallback waveform"))))
                              (assoc entry :stage 2))
 

@@ -70,9 +70,10 @@ public class SharpWaveformDetailComponent extends WaveformDetailComponent {
     private static final double HALF_FRAMES_PER_MS = 0.15;
 
     /**
-     * Redraw interval while playing, about 60 frames per second.
+     * Redraw interval while playing, about 120 frames per second: at 60 a 120 Hz (ProMotion) screen showed each
+     * frame for an uneven number of refreshes, which looked like jitter. A frame paints in about 3 ms.
      */
-    private static final int FRAME_INTERVAL_MS = 16;
+    private static final int FRAME_INTERVAL_MS = 8;
 
     private static final BasicStroke FILL_STROKE = new BasicStroke(3, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL,
             0, new float[]{3, 3}, 0);
